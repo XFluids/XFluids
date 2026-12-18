@@ -51,9 +51,9 @@ LOG_DOWNLOAD_STATUS="$LOG_DIR/0_download_status.log"
 
 download_file() {
     local url=$1; local output=$2; local expected_sha=$3; local filename=$(basename "$output")
-    
+
     echo -n "    Checking $filename ... "
-    
+
     # 1. Check Local File Integrity
     if [ -f "$output" ]; then
         local current_sha=$(sha256sum "$output" | awk '{print $1}')
@@ -94,7 +94,7 @@ if command -v nvcc >/dev/null 2>&1 || [ -d "/usr/local/cuda" ]; then
     echo -e "      ${BLUE}NVIDIA GPU detected (CUDA)${NC}"
     BACKEND_FLAG="-DWITH_CUDA_BACKEND=ON -DWITH_ROCM_BACKEND=OFF -DWITH_LEVEL_ZERO_BACKEND=OFF -DWITH_OPENCL_BACKEND=OFF"
     GPU_TOOLKIT_ROOT="${CUDA_HOME:-/usr/local/cuda}"
-    if [ ! -d "$GPU_TOOLKIT_ROOT" ]; then 
+    if [ ! -d "$GPU_TOOLKIT_ROOT" ]; then
         GPU_TOOLKIT_ROOT=$(dirname $(dirname $(readlink -f $(command -v nvcc))))
     fi
 
@@ -103,7 +103,7 @@ elif [ -d "/opt/rocm" ] || command -v hipcc >/dev/null 2>&1; then
     echo -e "      ${BLUE}AMD GPU detected (ROCm)${NC}"
     BACKEND_FLAG="-DWITH_CUDA_BACKEND=OFF -DWITH_ROCM_BACKEND=ON -DWITH_LEVEL_ZERO_BACKEND=OFF -DWITH_OPENCL_BACKEND=OFF"
     GPU_TOOLKIT_ROOT="/opt/rocm"
-    
+
     # [Critical Fix for ROCm Linker Errors]
     # 1. -rpath and -L for ROCm libs (hipRTC)
     # 2. -L/usr/lib/x86_64-linux-gnu for system libs (libnuma) which Conda ld ignores
@@ -215,9 +215,9 @@ SRC_ACPP=$(find "$EXTERNAL_DIR" -maxdepth 1 -type d -name "AdaptiveCpp*" | grep 
 mkdir -p "$SRC_ACPP/build" && cd "$SRC_ACPP/build"
 
 # [Critical Fix] Inject LD_LIBRARY_PATH for the build process (Required for ROCm/HIP discovery)
-if [ -n "$GPU_TOOLKIT_ROOT" ]; then 
+if [ -n "$GPU_TOOLKIT_ROOT" ]; then
     export LD_LIBRARY_PATH="$GPU_TOOLKIT_ROOT/lib:$CONDA_PREFIX/lib:$LD_LIBRARY_PATH"
-else 
+else
     export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:$LD_LIBRARY_PATH"
 fi
 
@@ -247,13 +247,13 @@ if ! cmake .. \
     $BACKEND_FLAG \
     -DCUDA_TOOLKIT_ROOT_DIR="$GPU_TOOLKIT_ROOT" \
     > "$LOG_ACPP" 2>&1; then
-    
+
     echo -e "${RED}Error: CMake configuration failed! Check log: $LOG_ACPP${NC}"
     exit 1
 fi
 
 echo "      Compiling AdaptiveCpp..."
-if ! make -j$(nproc) >> "$LOG_ACPP" 2>&1; then 
+if ! make -j$(nproc) >> "$LOG_ACPP" 2>&1; then
     echo -e "${RED}Error: Compilation failed! Check log: $LOG_ACPP${NC}"
     exit 1
 fi
@@ -290,7 +290,7 @@ export CPATH="\$ADAPTIVECPP_ROOT/include/AdaptiveCpp:\$CPATH"
 export LD_LIBRARY_PATH="\$ADAPTIVECPP_ROOT/lib:\$LD_LIBRARY_PATH"
 
 # 3. GPU Backend (if applicable)
-if [ -d "$GPU_TOOLKIT_ROOT/lib" ]; then 
+if [ -d "$GPU_TOOLKIT_ROOT/lib" ]; then
     export LD_LIBRARY_PATH="$GPU_TOOLKIT_ROOT/lib:\$LD_LIBRARY_PATH"
 fi
 
@@ -322,6 +322,7 @@ echo -e "\${GREEN}>>> [Build] Running CMake... \${NC}"
 cmake .. \\
     -DCMAKE_BUILD_TYPE=Release \\
     -DACPP_PATH="$DIR_ACPP" \\
+    -DAdaptiveCpp_DIR="$DIR_ACPP/lib/cmake/AdaptiveCpp" \\
     -DBOOST_ROOT="$DIR_BOOST" \\
     -DCOMPILER_PATH="$DIR_CONDA/envs/$ENV_NAME" \\
     -DCMAKE_PREFIX_PATH="$DIR_CONDA/envs/$ENV_NAME" \\

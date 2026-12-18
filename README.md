@@ -20,15 +20,15 @@
     </a> 
 </p>
 
-XFluids is a parallelized SYstem-wide Compute Language (SYCL) C++ solver for large-scale high-resolution simulations of compressible multi-component reacting flows. It is developed by [Prof. Shucheng Pan&#39;s](https://teacher.nwpu.edu.cn/span.html) group at the School of Aeronautics, Northwestern Polytechincal University.
+XFluids is a parallelized SYstem-wide Compute Language (SYCL) C++ solver for large-scale high-resolution simulations of compressible multi-component reacting flows. It is developed by [Prof. Shucheng Pan&#39;s](https://teacher.nwpu.edu.cn/span.html) group at the School of Aeronautics, Northwestern Polytechnical University.
 
-main developers:
+## Developers
 
 - Jinlong Li (ljl66623@mail.nwpu.edu.cn)
 - Renfei Zhang (zrf@mail.nwpu.edu.cn)
 - Shucheng Pan (shucheng.pan@nwpu.edu.cn)
 
-other contributors: 
+### Other contributors
 - Yixuan Lian
 
 ## References
@@ -162,13 +162,6 @@ NOTE: platform_id and device_id are revealed in [2.1-Device-discovery]("2.1. Dev
   ````bash
   ./XFluids -dev=1,1,0
   mpirun -n mx*my*mz ./XFluids -mpi=mx,my,mz -dev=1,0,0
-  ````
-- #### 3.2.2. Slurm sbatch running on Hygon(KunShan) supercompute center
-
-  ````bash
-  cd ./XFluids/scripts/KS-DCU
-  sbatch ./1node.slurm
-  sbatch ./2node.slurm
   ````
 
 ## 4. MPI libs
