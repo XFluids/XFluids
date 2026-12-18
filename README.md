@@ -1,6 +1,6 @@
 <p align="center">
     <a href="https://github.com/XFluids/XFluids">
-        <img src="docs/Figs/XFluids.png" alt="XFluids" width="200">
+        <img src="docs/Figs/XFluids.png" alt="XFluids" width="400">
     </a>
     <br>
     <a href="https://github.com/XFluids/XFluids/pulls">
