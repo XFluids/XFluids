@@ -22,6 +22,20 @@
 
 XFluids is a parallelized SYstem-wide Compute Language (SYCL) C++ solver for large-scale high-resolution simulations of compressible multi-component reacting flows. It is developed by [Prof. Shucheng Pan&#39;s](https://teacher.nwpu.edu.cn/span.html) group at the School of Aeronautics, Northwestern Polytechnical University.
 
+## Reactive shock–bubble interaction
+
+This branch provides the configuration for reproducing the two-dimensional reactive shock–bubble interaction (RSBI) results presented in Figure 17 of the [XFluids CPC paper](https://doi.org/10.1016/j.cpc.2026.110095).
+
+| Parameter | Configuration |
+|---|---|
+| Incident shock Mach number | 2.83 |
+| Bubble composition (H₂:O₂:Xe, molar ratio) | 29:15:56 |
+| Chemical mechanism | 19 reactions |
+| Computational domain | 0.4 × 0.05 m |
+| Grid resolution | 6400 × 800 |
+| Points per bubble radius | 320 |
+| Numerical precision | FP64 |
+
 ## Developers
 
 - Jinlong Li (ljl66623@mail.nwpu.edu.cn)

@@ -78,6 +78,24 @@ ELSEIF(ARTIFICIAL_VISC_TYPE STREQUAL "GLF")
   add_compile_options(-DArtificial_type=3)
 ENDIF()
 
+IF(DIM_X)
+  add_compile_options(-DDIM_X=1)
+ELSE(DIM_X)
+  add_compile_options(-DDIM_X=0)
+ENDIF(DIM_X)
+
+IF(DIM_Y)
+  add_compile_options(-DDIM_Y=1)
+ELSE(DIM_Y)
+  add_compile_options(-DDIM_Y=0)
+ENDIF(DIM_Y)
+
+IF(DIM_Z)
+  add_compile_options(-DDIM_Z=1)
+ELSE(DIM_Z)
+  add_compile_options(-DDIM_Z=0)
+ENDIF(DIM_Z)
+
 IF(Visc)
   add_compile_options(-DVisc=1)
 
@@ -90,22 +108,9 @@ IF(Visc)
   ENDIF(Visc_Diffu)
 ENDIF(Visc)
 
-# =======================================================
-# #### add external libs
-# =======================================================
-include_directories(BEFORE
-	${CMAKE_SOURCE_DIR}/external)
-
-## MPI libs
+# MPI libs
 IF(USE_MPI)
   include(init_mpi)
-  add_subdirectory(external/mpiUtils)
+  include_directories(AFTER ${CMAKE_SOURCE_DIR})
+  add_subdirectory(mpiUtils)
 ENDIF() # sources
-## timer libs
-add_subdirectory(external/timer)
-## strsplit libs
-add_subdirectory(external/strsplit)
-## ndassign libs
-add_subdirectory(external/ndassign)
-## kernel attribute libs
-add_subdirectory(external/kattribute)

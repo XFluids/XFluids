@@ -1,9 +1,5 @@
 if(NOT ROCM_PATH)
-    if(DEFINED ENV{ROCM_PATH})
-        set(ROCM_PATH "$ENV{ROCM_PATH}")
-    else()
-        set(ROCM_PATH "/opt/rocm" CACHE STRING "..." FORCE)
-    endif()
+    set(ROCM_PATH "/opt/rocm" CACHE STRING "for passing location of rocm" FORCE)
 endif()
 
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} --rocm-path=${ROCM_PATH}")

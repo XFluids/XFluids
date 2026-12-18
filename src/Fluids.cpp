@@ -96,6 +96,9 @@ Fluid::Fluid(Setup &setup) : Fs(setup), q(setup.q), rank(0), nranks(1), SBIOutIt
 	nranks = Fs.mpiTrans->nProcs;
 #endif
 
+	if (ReactSources && ODETest_json)
+		ZeroDimensionalFreelyFlame();
+
 	// Creat Counts file
 	AllCountsHeader();
 }
@@ -138,24 +141,22 @@ Fluid::~Fluid()
 	sycl::free(d_fstate.Cp, q);
 	sycl::free(d_fstate.Ri, q);
 
-	if (Visc)
-	{ // free viscous Vars
-		sycl::free(d_fstate.viscosity_aver, q);
-		sycl::free(d_fstate.vx, q), sycl::free(h_fstate.vx, q);
-		for (size_t i = 0; i < 3; i++)
-			sycl::free(d_fstate.vxs[i], q), sycl::free(h_fstate.vxs[i], q);
-		for (size_t i = 0; i < 9; i++)
-			sycl::free(d_fstate.Vde[i], q);
-
-		if (Visc_Heat)
-			sycl::free(d_fstate.thermal_conduct_aver, q);
-		if (Visc_Diffu)
-		{
-			sycl::free(yi_min, q), sycl::free(yi_max, q);
-			sycl::free(Dim_min, q), sycl::free(Dim_max, q);
-			sycl::free(d_fstate.Dkm_aver, q);
-		}
-	}
+#if Visc // free viscous Vars
+	sycl::free(d_fstate.viscosity_aver, q);
+	sycl::free(d_fstate.vx, q), sycl::free(h_fstate.vx, q);
+	for (size_t i = 0; i < 3; i++)
+		sycl::free(d_fstate.vxs[i], q), sycl::free(h_fstate.vxs[i], q);
+	for (size_t i = 0; i < 9; i++)
+		sycl::free(d_fstate.Vde[i], q);
+#if Visc_Heat
+	sycl::free(d_fstate.thermal_conduct_aver, q);
+#endif // end Visc_Heat
+#if Visc_Diffu
+	sycl::free(yi_min, q), sycl::free(yi_max, q);
+	sycl::free(Dim_min, q), sycl::free(Dim_max, q);
+	sycl::free(d_fstate.Dkm_aver, q);
+#endif // end Visc_Diffu
+#endif // end Visc
 
 	sycl::free(uvw_c_max, q);
 	sycl::free(d_FluxF, q), sycl::free(d_FluxG, q), sycl::free(d_FluxH, q);
@@ -199,55 +200,52 @@ Fluid::~Fluid()
 		sycl::free(d_fstate.preFwz, q);
 	}
 
-	if (Visc)
-	{ // free viscous estimate Vars
-		if (Fs.BlSz.DimX)
-		{
-			sycl::free(h_fstate.visFwx, q);
-			sycl::free(d_fstate.visFwx, q);
-		}
-		if (Fs.BlSz.DimY)
-		{
-			sycl::free(h_fstate.visFwy, q);
-			sycl::free(d_fstate.visFwy, q);
-		}
-		if (Fs.BlSz.DimZ)
-		{
-			sycl::free(h_fstate.visFwz, q);
-			sycl::free(d_fstate.visFwz, q);
-		}
-
-		if (Visc_Diffu)
-		{
-			sycl::free(h_fstate.Ertemp1, q);
-			sycl::free(h_fstate.Ertemp2, q);
-			sycl::free(h_fstate.Dkm_aver, q);
-			sycl::free(d_fstate.Ertemp1, q);
-			sycl::free(d_fstate.Ertemp2, q);
-
-			if (Fs.BlSz.DimX)
-			{
-				sycl::free(h_fstate.Dim_wallx, q), sycl::free(h_fstate.hi_wallx, q);
-				sycl::free(h_fstate.Yi_wallx, q), sycl::free(h_fstate.Yil_wallx, q);
-				sycl::free(d_fstate.Dim_wallx, q), sycl::free(d_fstate.hi_wallx, q);
-				sycl::free(d_fstate.Yi_wallx, q), sycl::free(d_fstate.Yil_wallx, q);
-			}
-			if (Fs.BlSz.DimY)
-			{
-				sycl::free(h_fstate.Dim_wally, q), sycl::free(h_fstate.hi_wally, q);
-				sycl::free(h_fstate.Yi_wally, q), sycl::free(h_fstate.Yil_wally, q);
-				sycl::free(d_fstate.Dim_wally, q), sycl::free(d_fstate.hi_wally, q);
-				sycl::free(d_fstate.Yi_wally, q), sycl::free(d_fstate.Yil_wally, q);
-			}
-			if (Fs.BlSz.DimZ)
-			{
-				sycl::free(h_fstate.Dim_wallz, q), sycl::free(h_fstate.hi_wallz, q);
-				sycl::free(h_fstate.Yi_wallz, q), sycl::free(h_fstate.Yil_wallz, q);
-				sycl::free(d_fstate.Dim_wallz, q), sycl::free(d_fstate.hi_wallz, q);
-				sycl::free(d_fstate.Yi_wallz, q), sycl::free(d_fstate.Yil_wallz, q);
-			}
-		}
+#if Visc // free viscous estimate Vars
+	if (Fs.BlSz.DimX)
+	{
+		sycl::free(h_fstate.visFwx, q);
+		sycl::free(d_fstate.visFwx, q);
 	}
+	if (Fs.BlSz.DimY)
+	{
+		sycl::free(h_fstate.visFwy, q);
+		sycl::free(d_fstate.visFwy, q);
+	}
+	if (Fs.BlSz.DimZ)
+	{
+		sycl::free(h_fstate.visFwz, q);
+		sycl::free(d_fstate.visFwz, q);
+	}
+#if Visc_Diffu
+	sycl::free(h_fstate.Ertemp1, q);
+	sycl::free(h_fstate.Ertemp2, q);
+	sycl::free(h_fstate.Dkm_aver, q);
+	sycl::free(d_fstate.Ertemp1, q);
+	sycl::free(d_fstate.Ertemp2, q);
+
+	if (Fs.BlSz.DimX)
+	{
+		sycl::free(h_fstate.Dim_wallx, q), sycl::free(h_fstate.hi_wallx, q);
+		sycl::free(h_fstate.Yi_wallx, q), sycl::free(h_fstate.Yil_wallx, q);
+		sycl::free(d_fstate.Dim_wallx, q), sycl::free(d_fstate.hi_wallx, q);
+		sycl::free(d_fstate.Yi_wallx, q), sycl::free(d_fstate.Yil_wallx, q);
+	}
+	if (Fs.BlSz.DimY)
+	{
+		sycl::free(h_fstate.Dim_wally, q), sycl::free(h_fstate.hi_wally, q);
+		sycl::free(h_fstate.Yi_wally, q), sycl::free(h_fstate.Yil_wally, q);
+		sycl::free(d_fstate.Dim_wally, q), sycl::free(d_fstate.hi_wally, q);
+		sycl::free(d_fstate.Yi_wally, q), sycl::free(d_fstate.Yil_wally, q);
+	}
+	if (Fs.BlSz.DimZ)
+	{
+		sycl::free(h_fstate.Dim_wallz, q), sycl::free(h_fstate.hi_wallz, q);
+		sycl::free(h_fstate.Yi_wallz, q), sycl::free(h_fstate.Yil_wallz, q);
+		sycl::free(d_fstate.Dim_wallz, q), sycl::free(d_fstate.hi_wallz, q);
+		sycl::free(d_fstate.Yi_wallz, q), sycl::free(d_fstate.Yil_wallz, q);
+	}
+#endif // end Visc_Diffu
+#endif // end Visc
 #endif // ESTIM_OUT
 }
 
@@ -272,8 +270,7 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 	double this_msize = _DF(0.0);
 	int bytes = Fs.bytes, cellbytes = Fs.cellbytes;
 	int Kbytes = (Fs.bytes >> 10), Kcellbytes = (Fs.cellbytes >> 10);
-
-	// 主机内存 (保持不变，Host内存通常由OS负责，初始化需求较低，且速度慢不宜memset)
+	// 主机内存
 	{
 		h_U = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
 		h_U1 = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
@@ -293,23 +290,12 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 		if (0 == rank)
 			std::cout << "Host memory malloced(primitive variables): " << MemMbSize << " MB/" << MemMbSize / 1024.0 << " GB" << std::endl;
 	}
-
-	// 设备内存 (添加 memset 0)
+	// 设备内存
 	{
 		d_U = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
 		d_U1 = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
 		d_LU = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
 		Ubak = static_cast<real_t *>(sycl::malloc_shared(cellbytes, q)); // shared memory may inside device
-
-		// =============================================================
-		// [FIX] Initialize critical conservative variables to ZERO
-		// 防止 CPU 读取未初始化的垃圾数据导致 NaN
-		q.memset(d_U, 0, cellbytes);
-		q.memset(d_U1, 0, cellbytes);
-		q.memset(d_LU, 0, cellbytes);
-		q.memset(Ubak, 0, cellbytes);
-		// =============================================================
-
 		MemMbSize = double(Kcellbytes >> 10) * 4.0;
 		if (0 == rank)
 			std::cout << "Device memory malloced(conservative variables, checking_point file): " << MemMbSize << " MB, "
@@ -337,56 +323,52 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 		d_fstate.gamma = static_cast<real_t *>(sycl::malloc_device(bytes, q));
 		d_fstate.y = static_cast<real_t *>(sycl::malloc_device(bytes * NUM_SPECIES, q));
 		d_fstate.hi = static_cast<real_t *>(sycl::malloc_device(bytes * NUM_SPECIES, q));
-		
-		// [Optional] 如果有些内核依赖原始变量为0，可以取消注释
-		// q.memset(d_fstate.rho, 0, bytes);
-		// q.memset(d_fstate.p, 0, bytes);
-		// ...
-
 		this_msize = double(Kbytes >> 10) * (12.0 + NUM_SPECIES * 2.0), MemMbSize += this_msize;
 		if (0 == rank)
 			std::cout << "Device memory malloced(primitive variables): " << this_msize << " MB/" << this_msize / 1024.0 << " GB, "
 					  << "cumulative memory: " << MemMbSize << "MB, " << MemMbSize / 1024.0 << "GB." << std::endl;
 	}
 
-	// // allocate mem viscous Vars
-	if (Visc)
+#if Visc
+	// allocate mem viscous Vars
+	// // vrotex
 	{
-		{ // // vrotex
-			for (size_t i = 0; i < 9; i++)
-				d_fstate.Vde[i] = static_cast<real_t *>(sycl::malloc_device(bytes, q));
-			h_fstate.vx = static_cast<real_t *>(sycl::malloc_host(bytes, q)); // vorticity.
-			d_fstate.vx = static_cast<real_t *>(sycl::malloc_device(bytes, q));
-			for (size_t i = 0; i < 3; i++) // vorticity_i
-			{
-				h_fstate.vxs[i] = static_cast<real_t *>(sycl::malloc_host(bytes, q));
-				d_fstate.vxs[i] = static_cast<real_t *>(sycl::malloc_device(bytes, q));
-			}
-			this_msize = double(Kbytes >> 10) * 13.0, MemMbSize += this_msize;
-			if (0 == rank)
-				std::cout << "Device memory malloced(velocity deflection, vorticity): " << this_msize << " MB/" << this_msize / 1024.0 << " GB, "
-						  << "cumulative memory: " << MemMbSize << "MB, " << MemMbSize / 1024.0 << "GB." << std::endl;
+		for (size_t i = 0; i < 9; i++)
+			d_fstate.Vde[i] = static_cast<real_t *>(sycl::malloc_device(bytes, q));
+		h_fstate.vx = static_cast<real_t *>(sycl::malloc_host(bytes, q)); // vorticity.
+		d_fstate.vx = static_cast<real_t *>(sycl::malloc_device(bytes, q));
+		for (size_t i = 0; i < 3; i++) // vorticity_i
+		{
+			h_fstate.vxs[i] = static_cast<real_t *>(sycl::malloc_host(bytes, q));
+			d_fstate.vxs[i] = static_cast<real_t *>(sycl::malloc_device(bytes, q));
 		}
-
-		{ // // visosity transport coefficients
-			// // kinematic viscosity
-			d_fstate.viscosity_aver = static_cast<real_t *>(sycl::malloc_device(bytes, q));
-			if (Visc_Heat) // // fourier heat transfer
-				d_fstate.thermal_conduct_aver = static_cast<real_t *>(sycl::malloc_device(bytes, q));
-			if (Visc_Diffu) // // mass diffusion
-			{
-				yi_min = static_cast<real_t *>(sycl::malloc_shared(NUM_SPECIES * sizeof(real_t), q));
-				yi_max = static_cast<real_t *>(sycl::malloc_shared(NUM_SPECIES * sizeof(real_t), q));
-				Dim_min = static_cast<real_t *>(sycl::malloc_shared(NUM_SPECIES * sizeof(real_t), q));
-				Dim_max = static_cast<real_t *>(sycl::malloc_shared(NUM_SPECIES * sizeof(real_t), q));
-				d_fstate.Dkm_aver = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-			}
-			this_msize = double(Kbytes >> 10) * (1.0 + real_t(Visc_Heat) + real_t(Visc_Diffu) * NUM_SPECIES), MemMbSize += this_msize;
-			if (0 == rank)
-				std::cout << "Device memory malloced(viscosity): " << this_msize << " MB/" << this_msize / 1024.0 << " GB, "
-						  << "cumulative memory: " << MemMbSize << "MB, " << MemMbSize / 1024.0 << "GB." << std::endl;
-		}
+		this_msize = double(Kbytes >> 10) * 12.0, MemMbSize += this_msize;
+		if (0 == rank)
+			std::cout << "Device memory malloced(velocity deflection, vorticity): " << this_msize << " MB/" << this_msize / 1024.0 << " GB, "
+					  << "cumulative memory: " << MemMbSize << "MB, " << MemMbSize / 1024.0 << "GB." << std::endl;
 	}
+
+	{
+		// // kinematic viscosity
+		d_fstate.viscosity_aver = static_cast<real_t *>(sycl::malloc_device(bytes, q));
+#if Visc_Heat
+		// // fourier heat transfer
+		d_fstate.thermal_conduct_aver = static_cast<real_t *>(sycl::malloc_device(bytes, q));
+#endif
+#if Visc_Diffu
+		// // mass diffusion
+		yi_min = static_cast<real_t *>(sycl::malloc_shared(NUM_SPECIES * sizeof(real_t), q));
+		yi_max = static_cast<real_t *>(sycl::malloc_shared(NUM_SPECIES * sizeof(real_t), q));
+		Dim_min = static_cast<real_t *>(sycl::malloc_shared(NUM_SPECIES * sizeof(real_t), q));
+		Dim_max = static_cast<real_t *>(sycl::malloc_shared(NUM_SPECIES * sizeof(real_t), q));
+		d_fstate.Dkm_aver = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+#endif
+		this_msize = double(Kbytes >> 10) * 2.0 * (NUM_SPECIES), MemMbSize += this_msize;
+		if (0 == rank)
+			std::cout << "Device memory malloced(viscosity): " << this_msize << " MB/" << this_msize / 1024.0 << " GB, "
+					  << "cumulative memory: " << MemMbSize << "MB, " << MemMbSize / 1024.0 << "GB." << std::endl;
+	}
+#endif // end Visc
 
 	{
 		d_FluxF = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
@@ -395,39 +377,17 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 		d_wallFluxF = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
 		d_wallFluxG = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
 		d_wallFluxH = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
-		
-		// =============================================================
-		// [FIX] Initialize Fluxes to ZERO
-		// 通量如果包含垃圾数据，会在边界重构时导致问题
-		q.memset(d_FluxF, 0, cellbytes);
-		q.memset(d_FluxG, 0, cellbytes);
-		q.memset(d_FluxH, 0, cellbytes);
-		q.memset(d_wallFluxF, 0, cellbytes);
-		q.memset(d_wallFluxG, 0, cellbytes);
-		q.memset(d_wallFluxH, 0, cellbytes);
-		// =============================================================
-
 		this_msize = double(Kcellbytes >> 10) * 6.0, MemMbSize += this_msize;
 		if (0 == rank)
 			std::cout << "Device memory malloced(Fluxes): " << this_msize << " MB/" << this_msize / 1024.0 << " GB, "
 					  << "cumulative memory: " << MemMbSize << "MB, " << MemMbSize / 1024.0 << "GB." << std::endl;
 	}
 
-	// 强制同步一次，确保内存清零完成
-	q.wait();
-
 	// shared memory
 	uvw_c_max = static_cast<real_t *>(sycl::malloc_shared(6 * sizeof(real_t), q));
 	eigen_block_x = static_cast<real_t *>(sycl::malloc_shared(Emax * sizeof(real_t), q));
 	eigen_block_y = static_cast<real_t *>(sycl::malloc_shared(Emax * sizeof(real_t), q));
 	eigen_block_z = static_cast<real_t *>(sycl::malloc_shared(Emax * sizeof(real_t), q));
-	
-	// 初始化 eigen_block 也是一个好习惯，防止 max reduction 出错
-	q.memset(uvw_c_max, 0, 6 * sizeof(real_t));
-	q.memset(eigen_block_x, 0, Emax * sizeof(real_t));
-	q.memset(eigen_block_y, 0, Emax * sizeof(real_t));
-	q.memset(eigen_block_z, 0, Emax * sizeof(real_t));
-
 	if (OutOverTime)
 	{
 		// calculate Tmax, YiH2O2max, YiHO2max
@@ -464,7 +424,6 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 		h_fstate.preFwx = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
 		h_fstate.pstFwx = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
 		d_fstate.preFwx = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
-		q.memset(d_fstate.preFwx, 0, cellbytes); // FIX
 	}
 	if (Fs.BlSz.DimY)
 	{
@@ -480,7 +439,6 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 		h_fstate.preFwy = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
 		h_fstate.pstFwy = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
 		d_fstate.preFwy = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
-		q.memset(d_fstate.preFwy, 0, cellbytes); // FIX
 	}
 	if (Fs.BlSz.DimZ)
 	{
@@ -496,74 +454,70 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 		h_fstate.preFwz = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
 		h_fstate.pstFwz = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
 		d_fstate.preFwz = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
-		q.memset(d_fstate.preFwz, 0, cellbytes); // FIX
 	}
 	MemMbSize += ((double(cellbytes) / 1024.0)) / 1024.0 * double((Fs.BlSz.DimX + Fs.BlSz.DimY + Fs.BlSz.DimZ));
 	// MemMbSize += ((double(bytes) / 1024.0)) / 1024.0 * double((Fs.BlSz.DimX + Fs.BlSz.DimY + Fs.BlSz.DimZ) * (NUM_COP + 3));
 
-	if (Visc) // allocate viscous estimating Vars
+#if Visc // allocate viscous estimating Vars
+	if (Fs.BlSz.DimX)
 	{
-		if (Fs.BlSz.DimX)
-		{
-			h_fstate.visFwx = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
-			d_fstate.visFwx = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
-		}
-		if (Fs.BlSz.DimY)
-		{
-			h_fstate.visFwy = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
-			d_fstate.visFwy = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
-		}
-		if (Fs.BlSz.DimZ)
-		{
-			h_fstate.visFwz = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
-			d_fstate.visFwz = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
-		}
-		MemMbSize += ((double(cellbytes) / 1024.0)) / 1024.0 * double(Fs.BlSz.DimX + Fs.BlSz.DimY + Fs.BlSz.DimZ);
-
-		if (Visc_Diffu)
-		{
-			h_fstate.Ertemp1 = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-			h_fstate.Ertemp2 = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-			h_fstate.Dkm_aver = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-			d_fstate.Ertemp1 = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-			d_fstate.Ertemp2 = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-			d_fstate.Dkm_aver = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-			if (Fs.BlSz.DimX)
-			{
-				h_fstate.Dim_wallx = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-				h_fstate.hi_wallx = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-				h_fstate.Yi_wallx = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-				h_fstate.Yil_wallx = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-				d_fstate.Dim_wallx = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-				d_fstate.hi_wallx = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-				d_fstate.Yi_wallx = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-				d_fstate.Yil_wallx = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-			}
-			if (Fs.BlSz.DimY)
-			{
-				h_fstate.Dim_wally = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-				h_fstate.hi_wally = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-				h_fstate.Yi_wally = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-				h_fstate.Yil_wally = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-				d_fstate.Dim_wally = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-				d_fstate.hi_wally = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-				d_fstate.Yi_wally = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-				d_fstate.Yil_wally = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-			}
-			if (Fs.BlSz.DimZ)
-			{
-				h_fstate.Dim_wallz = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-				h_fstate.hi_wallz = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-				h_fstate.Yi_wallz = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-				h_fstate.Yil_wallz = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
-				d_fstate.Dim_wallz = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-				d_fstate.hi_wallz = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-				d_fstate.Yi_wallz = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-				d_fstate.Yil_wallz = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
-			}
-			MemMbSize += ((double(bytes) / 1024.0 / 1024.0) * (3.0 + 4.0 * double(Fs.BlSz.DimX + Fs.BlSz.DimY + Fs.BlSz.DimZ))) * double(NUM_SPECIES);
-		}
+		h_fstate.visFwx = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
+		d_fstate.visFwx = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
 	}
+	if (Fs.BlSz.DimY)
+	{
+		h_fstate.visFwy = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
+		d_fstate.visFwy = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
+	}
+	if (Fs.BlSz.DimZ)
+	{
+		h_fstate.visFwz = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
+		d_fstate.visFwz = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
+	}
+	MemMbSize += ((double(cellbytes) / 1024.0)) / 1024.0 * double(Fs.BlSz.DimX + Fs.BlSz.DimY + Fs.BlSz.DimZ);
+#if Visc_Diffu
+	h_fstate.Ertemp1 = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+	h_fstate.Ertemp2 = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+	h_fstate.Dkm_aver = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+	d_fstate.Ertemp1 = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+	d_fstate.Ertemp2 = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+	d_fstate.Dkm_aver = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+	if (Fs.BlSz.DimX)
+	{
+		h_fstate.Dim_wallx = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+		h_fstate.hi_wallx = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+		h_fstate.Yi_wallx = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+		h_fstate.Yil_wallx = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+		d_fstate.Dim_wallx = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+		d_fstate.hi_wallx = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+		d_fstate.Yi_wallx = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+		d_fstate.Yil_wallx = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+	}
+	if (Fs.BlSz.DimY)
+	{
+		h_fstate.Dim_wally = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+		h_fstate.hi_wally = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+		h_fstate.Yi_wally = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+		h_fstate.Yil_wally = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+		d_fstate.Dim_wally = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+		d_fstate.hi_wally = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+		d_fstate.Yi_wally = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+		d_fstate.Yil_wally = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+	}
+	if (Fs.BlSz.DimZ)
+	{
+		h_fstate.Dim_wallz = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+		h_fstate.hi_wallz = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+		h_fstate.Yi_wallz = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+		h_fstate.Yil_wallz = static_cast<real_t *>(sycl::malloc_host(NUM_SPECIES * bytes, q));
+		d_fstate.Dim_wallz = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+		d_fstate.hi_wallz = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+		d_fstate.Yi_wallz = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+		d_fstate.Yil_wallz = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
+	}
+	MemMbSize += ((double(bytes) / 1024.0 / 1024.0) * (3.0 + 4.0 * double(Fs.BlSz.DimX + Fs.BlSz.DimY + Fs.BlSz.DimZ))) * double(NUM_SPECIES);
+#endif // end Visc_Diffu
+#endif // end Visc
 #endif // ESTIM_OUT
 
 #if USE_MPI
@@ -577,9 +531,6 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 #endif
 		std::cout << "Device Memory Total Usage: " << MemMbSize << " MB/" << MemMbSize / 1024.0 << " GB.\n";
 	}
-	
-	// 最后再同步一次，确保所有内存都分配好了且关键部分已清零
-	q.wait();
 }
 
 void Fluid::InitialU(sycl::queue &q)
@@ -591,6 +542,7 @@ void Fluid::AllCountsHeader()
 {
 	if (OutOverTime)
 	{
+		outputPrefix = INI_SAMPLE;
 		file_name = OutputDir + "/AllCounts_" + outputPrefix + ".dat";
 		if (Fs.myRank == 0)
 		{
@@ -602,6 +554,7 @@ void Fluid::AllCountsHeader()
 				out.setf(std::ios::right);
 				// // defining header for tecplot(plot software)
 				out << "title='Time_NormalizedTime_Theta_Lambda_Sigma_NSigma";
+				//" << outputPrefix << "'\n"
 				// Sigma: Sum(Omega^2), NSigma(Nromalized Sigma): Sum(rho[id]*Omega^2)
 				if (ReactSources)
 				{
@@ -839,23 +792,22 @@ void Fluid::GetTheta(sycl::queue &q)
 	}
 
 	sigma[0] = _DF(0.0), sigma[1] = _DF(0.0);
-	if (Visc)
-	{
-		auto Sum_Sigma = sycl_reduction_plus(sigma[0]);	 // sycl::reduction(&(sigma[0]), sycl::plus<real_t>());
-		auto Sum_Sigma1 = sycl_reduction_plus(sigma[1]); // sycl::reduction(&(sigma[1]), sycl::plus<real_t>());
-		q.submit([&](sycl::handler &h) {				 //
-			 h.parallel_for(
-				 sycl::nd_range<3>(global_ndrange3d, local_ndrange3d), Sum_Sigma, Sum_Sigma1, [=](nd_item<3> index, auto &temp_Sum_Sigma, auto &temp_Sum_Sigma1) { //
-					 int i = index.get_global_id(0) + bl.Bwidth_X;
-					 int j = index.get_global_id(1) + bl.Bwidth_Y;
-					 int k = index.get_global_id(2) + bl.Bwidth_Z;
-					 int id = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i;
-					 temp_Sum_Sigma += vox_2[id] * bl.dx * bl.dy * bl.dz;
-					 temp_Sum_Sigma1 += rho[id] * vox_2[id] * bl.dx * bl.dy * bl.dz;
-				 });
-		 })
-			.wait();
-	}
+#if Visc
+	auto Sum_Sigma = sycl_reduction_plus(sigma[0]);	 // sycl::reduction(&(sigma[0]), sycl::plus<real_t>());
+	auto Sum_Sigma1 = sycl_reduction_plus(sigma[1]); // sycl::reduction(&(sigma[1]), sycl::plus<real_t>());
+	q.submit([&](sycl::handler &h) {				 //
+		h.parallel_for(
+			sycl::nd_range<3>(global_ndrange3d, local_ndrange3d), Sum_Sigma, Sum_Sigma1, [=](nd_item<3> index, auto &temp_Sum_Sigma, auto &temp_Sum_Sigma1) { //
+				int i = index.get_global_id(0) + bl.Bwidth_X;
+				int j = index.get_global_id(1) + bl.Bwidth_Y;
+				int k = index.get_global_id(2) + bl.Bwidth_Z;
+				int id = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i;
+				temp_Sum_Sigma += vox_2[id] * bl.dx * bl.dy * bl.dz;
+				temp_Sum_Sigma1 += rho[id] * vox_2[id] * bl.dx * bl.dy * bl.dz;
+			});
+	});
+	q.wait();
+#endif // Visc
 
 #ifdef USE_MPI
 	real_t Xmin, Xmax, Ymin, Ymax, Zmin, Zmax, Sumsigma, Sumsigma1, thetaYXN, thetaYXeN2, thetaYXe;
@@ -1037,6 +989,12 @@ bool Fluid::EstimateFluidNAN(sycl::queue &q, int flag)
 	}
 
 	return false;
+}
+
+void Fluid::ZeroDimensionalFreelyFlame()
+{
+	if (0 == rank)
+		ZeroDimensionalFreelyFlameBlock(Fs);
 }
 
 void Fluid::ODESolver(sycl::queue &q, real_t Time)

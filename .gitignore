@@ -1,41 +1,7 @@
-# Prerequisites
-*.d
+build/
+external/downloads
+external/install
+external/logs
 
-# Compiled Object files
-*.slo
-*.lo
-*.o
-*.obj
-
-# Precompiled Headers
-*.gch
-*.pch
-
-# Compiled Dynamic libraries
-*.so
-*.dylib
-*.dll
-
-# Compiled Static libraries
-*.lai
-*.la
-*.a
-*.lib
-/libs
-
-# Executables
-*.exe
-*.out
-*.app
-XFLUIDS
-
-# Cmake Build
-build/*
-external/boost*
-external/install/*
-
-# Output
-/output*
-
-# Hiden files
-~$*
+/libs/
+/output/

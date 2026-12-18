@@ -1,7 +1,17 @@
 #pragma once
 
 // =======================================================
-//    Global marco settings
+//    Global Dimension settings
+#ifndef DIM_X
+#define DIM_X 1
+#endif
+#ifndef DIM_Y
+#define DIM_Y 1
+#endif
+#ifndef DIM_Z
+#define DIM_Z 1
+#endif
+
 #ifndef Emax
 #define Emax 5
 #endif
@@ -53,9 +63,6 @@
 
 #ifndef IniFile
 #define IniFile "IniFile-undefined"
-#endif
-#ifndef SelectDv
-#define SelectDv "device-undefined"
 #endif
 #ifndef INI_SAMPLE
 #define INI_SAMPLE "sample-undefined"

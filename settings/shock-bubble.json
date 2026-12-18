@@ -43,7 +43,7 @@
 		"my": 1,
 		"mz": 1,
 		"DeviceSelect": [
-			4,
+			1,
 			0,
 			0
 		]
@@ -61,7 +61,7 @@
 		"Yil_limiter": 0.0,
 		"Dim_limiter": 2.0E-10,
 		"DOMAIN_Size": [
-			0.1,
+			0.4,
 			0.05,
 			0.05
 		],
@@ -71,9 +71,9 @@
 			0.0
 		],
 		"Resolution": [
-			80,
-			40,
-			40
+			6400,
+			800,
+			0
 		],
 		"Boundarys": [
 			0,

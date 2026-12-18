@@ -9,6 +9,77 @@ void Setup::ReadIni()
 {
     /* initialize RUN parameters */
     nStepmax = nStepmax_json;
+    // // initialize output time arrays
+    for (size_t nn = 0; nn < OutTimeArrays_json.size(); nn++)
+    {
+        std::vector<std::string> temp = Stringsplit(OutTimeArrays_json[nn], ':');
+        std::vector<std::string> tempt = Stringsplit(temp[0], ';');
+        std::vector<real_t> temp0 = Stringsplit<real_t>(tempt[1], '*');
+        temp[1].erase(0, 2), temp[1].erase(temp[1].size() - 1, 1);
+        std::vector<std::string> temp1 = Stringsplit(temp[1], ';');
+
+        real_t tn_b = stod(tempt[0]);
+        for (size_t tn = 1; tn <= size_t(temp0[0]); tn++)
+        {
+            OutFmt this_time(tn * temp0[1] + tn_b);
+            this_time._C = apa.match(temp1, "-C");
+            this_time._V = apa.match(temp1, "-V");
+            this_time._P = apa.match(temp1, "-P");
+            OutTimeStamps.push_back(this_time);
+        }
+
+        // // 200*1.0E-6
+        // std::vector<std::string> temp = Stringsplit(OutTimeArrays_json[nn], ':');
+        // std::vector<std::string> temp0 = Stringsplit(temp[0], '*');
+        // std::vector<std::string> times = Stringsplit(temp0[1], 'E');
+        // std::vector<int> time_it = Stringsplit<int>(times[0], '.');
+        // interval = time_it[0] + real_t(time_it[1]) / _DF(10.0);
+        // real_t bak = real_t(stoi(times[1]));
+        // interval = std::pow(interval, bak);
+        // temp[1].erase(0, 2), temp[1].erase(temp[1].size() - 1, 1);
+        // std::vector<std::string> temp1 = Stringsplit(temp[1], ';');
+        // std::vector<std::string> temp2 = apa.match(temp1, "-C", ':');
+        // for (size_t tn = 0; tn < stoi(temp0[0]); tn++)
+        // {
+        //     OutFmt this_time(tn * interval + tn_b);
+        //     this_time._V = apa.match(temp1, "-V");
+        //     this_time._P = apa.match(temp1, "-P");
+        //     OutTimeStamps.push_back(this_time);
+        // }
+        // tn_b = stoi(temp0[0]) * interval;
+    }
+
+    // // insert specific output time stamps
+    for (size_t nn = 0; nn < OutTimeStamps_json.size(); nn++)
+    {
+        std::vector<std::string> temp = Stringsplit(OutTimeStamps_json[nn], ':');
+        real_t the_time = stod(temp[0]);
+        temp[1].erase(0, 2), temp[1].erase(temp[1].size() - 1, 1);
+        std::vector<std::string> temp1 = Stringsplit(temp[1], ';');
+        if (!std::empty(OutTimeArrays_json))
+            for (int tn = 0; tn < OutTimeStamps.size(); tn++)
+            {
+                bool is_pos = OutTimeStamps[tn].time < the_time;
+                is_pos = OutTimeStamps[tn + 1].time > the_time;
+                if (is_pos)
+                {
+                    OutTimeStamps.emplace(OutTimeStamps.begin() + (tn + 1), OutFmt(the_time));
+                    OutTimeStamps[tn + 1]._C = apa.match(temp1, "-C");
+                    OutTimeStamps[tn + 1]._V = apa.match(temp1, "-V");
+                    OutTimeStamps[tn + 1]._P = apa.match(temp1, "-P");
+                    break;
+                }
+            }
+        else
+        {
+            OutFmt this_time(the_time);
+            this_time._C = apa.match(temp1, "-C");
+            this_time._V = apa.match(temp1, "-V");
+            this_time._P = apa.match(temp1, "-P");
+            OutTimeStamps.push_back(this_time);
+        }
+    }
+
     /* initialize React sources  */
     BlSz.RSources = ReactSources;
     /* initialize MPI parameters */
@@ -86,11 +157,6 @@ void Setup::ReWrite()
             nStepmax = Inner_size[3];
     }
 
-    // // rewrite Bwidth_X, Bwidth_Y, Bwidth_Z
-    std::vector<int> Bwidth_size = apa.match<int>("-gcs");
-    if (!std::empty(Bwidth_size))
-        BlSz.Bwidth_X = Bwidth_size[0], BlSz.Bwidth_Y = Bwidth_size[1], BlSz.Bwidth_Z = Bwidth_size[2];
-
     // // rewrite domain size
     std::vector<real_t> Domain_size = apa.match<real_t>("-domain");
     if (!std::empty(Domain_size))
@@ -120,7 +186,7 @@ void Setup::ReWrite()
     std::vector<std::string> mpis = apa.match("-mpi-s");
     if (!std::empty(mpis))
     {
-        if (0 == mpis[0].compare("strong")) // strong scaling
+        if (0 == mpis[0].compare("weak"))
             if (!(BlSz.X_inner % BlSz.mx + BlSz.Y_inner % BlSz.my + BlSz.Z_inner % BlSz.mz))
                 BlSz.X_inner /= BlSz.mx, BlSz.Y_inner /= BlSz.my, BlSz.Z_inner /= BlSz.mz;
             else
@@ -128,7 +194,7 @@ void Setup::ReWrite()
                 std::cout << "Error: the number of blocks in each direction is not divisible by the number of MPI processes in that direction!" << std::endl;
                 exit(EXIT_FAILURE);
             }
-        else if (0 == mpis[0].compare("weak")) // weak scaling
+        else if (0 == mpis[0].compare("strong"))
             BlSz.Domain_length *= BlSz.mx, BlSz.Domain_width *= BlSz.my, BlSz.Domain_height *= BlSz.mz;
     }
 
@@ -150,7 +216,7 @@ void Setup::ReWrite()
     std::vector<int> devapa = apa.match<int>("-dev");
     if (!std::empty(devapa))
         DeviceSelect = devapa;
-#if defined(__ACPP__)
+#if defined(DEFINED_OPENSYCL)
     DeviceSelect[2] += myRank % DeviceSelect[0];
 #else  // for oneAPI
     DeviceSelect[1] += myRank % DeviceSelect[0];
@@ -194,103 +260,14 @@ void Setup::ReWrite()
         adv_nd[dd].clear();
         adv_nd[dd].push_back(Assign(options[dd]));
     }
-    if (!UseAdvRange_json)
-        adv_nd.resize(1);
-
-    // // initialize output time arrays
-    std::string str = " {-C=";
-    if (BlSz.DimX)
-        str += "X,";
-    else
-        str += "0.0,";
-    if (BlSz.DimY)
-        str += "Y,";
-    else
-        str += "0.0,";
-    if (BlSz.DimZ)
-        str += "Z}";
-    else
-        str += "0.0}";
-    for (size_t nn = 0; nn < OutTimeArrays_json.size(); nn++)
-    {
-        std::vector<std::string> temp = Stringsplit(OutTimeArrays_json[nn], ':');
-        if (temp.size() < 2)
-            temp.push_back(str);
-        std::vector<std::string> tempt = Stringsplit(temp[0], ';');
-        std::vector<real_t> temp0 = Stringsplit<real_t>(tempt[1], '*');
-        temp[1].erase(0, 2), temp[1].erase(temp[1].size() - 1, 1);
-        std::vector<std::string> temp1 = Stringsplit(temp[1], ';');
-
-        real_t tn_b = stod(tempt[0]);
-        for (size_t tn = 1; tn <= size_t(temp0[0]); tn++)
-        {
-            OutFmt this_time(tn * temp0[1] + tn_b);
-            this_time._C = apa.match(temp1, "-C");
-            this_time._V = apa.match(temp1, "-V");
-            this_time._P = apa.match(temp1, "-P");
-            OutTimeStamps.push_back(this_time);
-        }
-
-        // // 200*1.0E-6
-        // std::vector<std::string> temp = Stringsplit(OutTimeArrays_json[nn], ':');
-        // std::vector<std::string> temp0 = Stringsplit(temp[0], '*');
-        // std::vector<std::string> times = Stringsplit(temp0[1], 'E');
-        // std::vector<int> time_it = Stringsplit<int>(times[0], '.');
-        // interval = time_it[0] + real_t(time_it[1]) / _DF(10.0);
-        // real_t bak = real_t(stoi(times[1]));
-        // interval = std::pow(interval, bak);
-        // temp[1].erase(0, 2), temp[1].erase(temp[1].size() - 1, 1);
-        // std::vector<std::string> temp1 = Stringsplit(temp[1], ';');
-        // std::vector<std::string> temp2 = apa.match(temp1, "-C", ':');
-        // for (size_t tn = 0; tn < stoi(temp0[0]); tn++)
-        // {
-        //     OutFmt this_time(tn * interval + tn_b);
-        //     this_time._V = apa.match(temp1, "-V");
-        //     this_time._P = apa.match(temp1, "-P");
-        //     OutTimeStamps.push_back(this_time);
-        // }
-        // tn_b = stoi(temp0[0]) * interval;
-    }
-    // // insert specific output time stamps
-    for (size_t nn = 0; nn < OutTimeStamps_json.size(); nn++)
-    {
-        std::vector<std::string> temp = Stringsplit(OutTimeStamps_json[nn], ':');
-        real_t the_time = stod(temp[0]);
-        if (temp.size() < 2)
-            temp.push_back(str);
-        temp[1].erase(0, 2), temp[1].erase(temp[1].size() - 1, 1);
-        std::vector<std::string> temp1 = Stringsplit(temp[1], ';');
-        if (!std::empty(OutTimeArrays_json))
-            for (int tn = 0; tn < OutTimeStamps.size(); tn++)
-            {
-                bool is_pos = OutTimeStamps[tn].time < the_time;
-                is_pos = OutTimeStamps[tn + 1].time > the_time;
-                if (is_pos)
-                {
-                    OutTimeStamps.emplace(OutTimeStamps.begin() + (tn + 1), OutFmt(the_time));
-                    OutTimeStamps[tn + 1]._C = apa.match(temp1, "-C");
-                    OutTimeStamps[tn + 1]._V = apa.match(temp1, "-V");
-                    OutTimeStamps[tn + 1]._P = apa.match(temp1, "-P");
-                    break;
-                }
-            }
-        else
-        {
-            OutFmt this_time(the_time);
-            this_time._C = apa.match(temp1, "-C");
-            this_time._V = apa.match(temp1, "-V");
-            this_time._P = apa.match(temp1, "-P");
-            OutTimeStamps.push_back(this_time);
-        }
-    }
 }
 
 // =======================================================
 // =======================================================
 void Setup::init()
 { // set other parameters
+    BlSz.DimS = BlSz.DimX + BlSz.DimY + BlSz.DimZ;
     BlSz.DimX_t = BlSz.DimX, BlSz.DimY_t = BlSz.DimY, BlSz.DimZ_t = BlSz.DimZ;
-    BlSz.DimS = BlSz.DimX_t + BlSz.DimY_t + BlSz.DimZ_t, BlSz.DimS_t = BlSz.DimS;
 
     BlSz.X_inner = BlSz.DimX ? BlSz.X_inner : 1;
     BlSz.Y_inner = BlSz.DimY ? BlSz.Y_inner : 1;
