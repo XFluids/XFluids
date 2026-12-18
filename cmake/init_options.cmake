@@ -4,7 +4,7 @@ set(EIGEN_ALLOC "OROC") # Eigen memory allocate method used in FDM method
 # # RGIF: allocate eigen matrix in registers of kernel function(eigen_l[Emax][Emax], eigen_r[Emax][Emax]), which makes regesters spills out as Emax increases
 option(COP "if enable compoent" ON)
 option(EXPLICIT_ALLOC "if enable explict mpi buffer allocate" ON) # ON: allocate device buffer and transfer. OFF: allocate struct ptr on host
-option(ESTIM_NAN "estimate if primitive variable(rho,yi,P,T) is nan or <0 or inf." ON)
+option(ESTIM_NAN "estimate if primitive variable(rho,yi,P,T) is nan or <0 or inf." OFF)
 option(ERROR_OUT "if out intermediate variables for Flux ((b1,b3,zi)[convention],Di[visc],...)." OFF)
 option(ERROR_PATCH_PRI "if patch primitive varibales using Roe average method, destruct physic fluid flow." OFF)
 
@@ -34,8 +34,29 @@ ELSE()
   add_compile_options(-D__SYNC_TIMER_=1)
 ENDIF()
 
+foreach(_xfluids_bool_opt IN ITEMS
+  MPI_RK_SENDRECV_DETAIL
+  MPI_FINAL_SENDRECV_SUMMARY
+  MPI_COMPUTELU_REDUCE_DETAIL
+  MPI_TIMING_DETAIL
+  MPI_TOPOLOGY_DEVICE_MAP
+  ADAPTIVE_RANGE_IO
+  FLOW_FIELD_OUTPUT
+  CHECKPOINT_RESTART
+  RUNTIME_TIMING_DETAIL
+  REACTION_SKIP_INERT_CELLS
+)
+  IF(${_xfluids_bool_opt})
+    add_compile_options(-D${_xfluids_bool_opt}=1)
+  ELSE()
+    add_compile_options(-D${_xfluids_bool_opt}=0)
+  ENDIF()
+endforeach()
+
+add_compile_options(-DREACTION_ACTIVE_YI_MIN=${REACTION_ACTIVE_YI_MIN})
+
 IF(USE_DOUBLE)
-  add_compile_options(-DUSE_DOUBLE) # 将参数从cmakelist传入程序中
+  add_compile_options(-DUSE_DOUBLE) # pass option from CMakeLists into source
 ENDIF(USE_DOUBLE)
 
 IF(ESTIM_NAN)
@@ -62,7 +83,7 @@ ELSE()
   add_compile_options(-DESTIM_NAN=0)
 ENDIF(ESTIM_NAN)
 
-# define Thermo 1				  // 1 for NASA and 0 for JANAF
+# define Thermo 1                  // 1 for NASA and 0 for JANAF
 IF(THERMAL STREQUAL "NASA")
   add_compile_options(-DThermo=1)
 ELSEIF(THERMAL STREQUAL "JANAF")

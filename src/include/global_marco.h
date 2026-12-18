@@ -1,5 +1,14 @@
 #pragma once
 
+// Use 64-bit arithmetic for flattened mesh indexing before pointer offsets are
+// formed. The mesh dimensions themselves are still stored as int.
+#define XFLUIDS_MESH_CELLS(XMAX, YMAX, ZMAX) \
+    (static_cast<long>(XMAX) * static_cast<long>(YMAX) * static_cast<long>(ZMAX))
+
+#define XFLUIDS_MESH_ID(XMAX, YMAX, I, J, K)                                      \
+    (static_cast<long>(XMAX) * static_cast<long>(YMAX) * static_cast<long>(K) + \
+     static_cast<long>(XMAX) * static_cast<long>(J) + static_cast<long>(I))
+
 // =======================================================
 //    Set Domain size
 #define MARCO_DOMAIN()        \

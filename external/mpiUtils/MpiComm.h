@@ -2,6 +2,7 @@
 #define MPI_COMM_H
 
 #include "common_config.h"
+#include <chrono>
 
 /*
  * the following pragma prevents preprocessor to report warning about
@@ -150,6 +151,7 @@ namespace mpiUtils
     void init();
     /** Indicate whether MPI is currently running */
     int mpiIsRunning() const;
+
   };
 }
 #endif

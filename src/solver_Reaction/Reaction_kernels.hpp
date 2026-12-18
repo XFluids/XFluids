@@ -4,6 +4,30 @@
 #include "ProductionRates.h"
 #include "../read_ini/setupini.h"
 
+template <int _NS, int _NR>
+SYCL_DEVICE bool SkipInactiveReactionCell(Reaction react, const real_t *yi)
+{
+#if REACTION_SKIP_INERT_CELLS
+	real_t active_yi = _DF(0.0);
+	for (int n = 0; n < _NS; n++)
+	{
+		bool participates = false;
+		for (int r = 0; r < _NR; r++)
+		{
+			int react_offset = r * _NS + n;
+			participates = participates || (react.Nu_f_[react_offset] > 0) || (react.Nu_b_[react_offset] > 0);
+		}
+		if (participates)
+			active_yi += sycl::fabs(yi[n]);
+	}
+	return active_yi <= static_cast<real_t>(REACTION_ACTIVE_YI_MIN);
+#else
+	(void)react;
+	(void)yi;
+	return false;
+#endif
+}
+
 /**
  *@brief In this version, temperature is not as a solution element of vector y.
 		 In contrast, temperature is solved independently from solved species' fractions, and the test is corresponding to the CVode.
@@ -21,22 +45,24 @@ extern SYCL_KERNEL void ChemeODEQ2SolverKernel0(int i, int j, int k, MeshSize bl
 	if (k >= Zmax - bl.Bwidth_Z)
 		return;
 
-	int id = Xmax * Ymax * k + Xmax * j + i;
+	const long id = XFLUIDS_MESH_ID(Xmax, Ymax, i, j, k);
 
 	real_t _yi[_NS], *yi = &(y[_NS * id]), TT = T[id], _rho = rho[id];
 	for (int n = 0; n < _NS; n++)
 		_yi[n] = yi[n];
+	if (SkipInactiveReactionCell<_NS, _NR>(react, _yi))
+		return;
 
 	real_t e0 = get_Cope(thermal, _yi, TT);
 	Chemeq2<_NS, _NR>(&thermal, &react, _yi, dt, TT, _rho, p[id]);
 
 	// update partial density according to output of ChemQ2
-	real_t *_U = &(UI[Emax * id + 5]);
+	const long XYZmaxBlock = bl.XYZmaxBlock;
 	real_t e1 = get_Cope(thermal, _yi, TT);
 
 	for (int n = 0; n < _NS - 1; n++)
-		_U[n] = _yi[n] * _rho;
-	T[id] = TT, *(--_U) += (e1 - e0) * _rho;
+		UI[XYZmaxBlock * (n + 5) + id] = _yi[n] * _rho;
+	T[id] = TT, UI[XYZmaxBlock * 4 + id] += (e1 - e0) * _rho;
 }
 
 /**
@@ -55,21 +81,23 @@ extern SYCL_KERNEL void ChemeODEQ2SolverKernel1(int i, int j, int k, MeshSize bl
 	if (k >= Zmax - bl.Bwidth_Z)
 		return;
 
-	int id = Xmax * Ymax * k + Xmax * j + i;
+	const long id = XFLUIDS_MESH_ID(Xmax, Ymax, i, j, k);
 
 	real_t _y[_NS + 1] = {T[id]}, *yi = &(y[_NS * id]), *_yi = _y + 1, _rho = rho[id];
 	for (int n = 0; n < _NS; n++)
 		_yi[n] = yi[n];
+	if (SkipInactiveReactionCell<_NS, _NR>(react, _yi))
+		return;
 	real_t e0 = get_Cope(thermal, _yi, _y[0]);
 	Chemeq2<_NS, _NR>(&thermal, &react, _y, dt, _rho, p[id]);
 
 	// update partial density according to output of ChemQ2
-	real_t *_U = &(UI[Emax * id + 5]);
+	const long XYZmaxBlock = bl.XYZmaxBlock;
 	real_t e1 = get_Cope(thermal, _yi, _y[0]);
 
 	for (int n = 0; n < _NS - 1; n++)
-		_U[n] = _yi[n] * _rho;
-	T[id] = _y[0], *(--_U) += (e1 - e0) * _rho;
+		UI[XYZmaxBlock * (n + 5) + id] = _yi[n] * _rho;
+	T[id] = _y[0], UI[XYZmaxBlock * 4 + id] += (e1 - e0) * _rho;
 }
 
 #if __VENDOR_SUBMIT__
@@ -114,7 +142,7 @@ void ChemeODEQ2SolverKernelVendorWrapper1(MeshSize bl, Thermal thermal, Reaction
 // 	get_KbKf(Kf, Kb, react.Rargus, thermal._Wi, thermal.Hia, thermal.Hib, react.Nu_d_, T[id]); // get_e
 // 	// for (size_t n = 0; n < Emax - NUM_COP; n++)
 // 	// {
-// 	//         U[n] = UI[Emax * id + n];
+// 	//         U[n] = UI[(Xmax * Ymax * Zmax) * n + id];
 // 	// }
 // 	// real_t rho1 = _DF(1.0) / U[0];
 // 	// real_t u = U[1] * rho1;
@@ -126,7 +154,7 @@ void ChemeODEQ2SolverKernelVendorWrapper1(MeshSize bl, Thermal thermal, Reaction
 // 	// update partial density according to C0
 // 	for (int n = 0; n < NUM_COP; n++)
 // 	{
-// 		UI[Emax * id + n + 5] = yi[n] * rho[id];
+// 		UI[(Xmax * Ymax * Zmax) * n + id + 5] = yi[n] * rho[id];
 // 	}
 // }
 

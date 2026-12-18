@@ -9,16 +9,18 @@
 
 #ifdef COP
 #define MARCO_VIS_COP_IN_DIFFU1()                                                                                                            \
-	Yil_wall[l] = sycl::min(sycl::max(((Yi[g_id_p1] - Yi[g_id])) * _dl, -Yil_limiter[l]), Yil_limiter[l]); /* temperature gradient at wall*/ \
+	Yil_wall[l] = sycl::min(sycl::max(((Yi[g_id_p1] - Yi[g_id])) * _dl, -bl.Yil_limiter), bl.Yil_limiter); /* temperature gradient at wall*/ \
 	Yi_wall[l] = sycl::min(sycl::max(((Yi[g_id_p1] + Yi[g_id])) * _DF(0.5), _DF(1.0E-20)), _DF(1.0));                                        \
-	Dim_Yil = sycl::min(sycl::max(Dim_wall[l] * Yil_wall[l], -Diffu_limiter[l]), Diffu_limiter[l]);                                          \
-	CorrectTerm += Dim_Yil;
+	Dim_Yil[l] = sycl::min(sycl::max(Dim_wall[l] * Yil_wall[l], -bl.Dim_limiter), bl.Dim_limiter);                                            \
+	CorrectTerm += Dim_Yil[l];
 /**
  * NOTE: CorrectTerm for diffusion to Average the error from the last species to
  *  all species according to the mass fraction
  */
 #else
-#define MARCO_VIS_COP_IN_DIFFU1() Yil_wall[l] = _DF(0.0);
+#define MARCO_VIS_COP_IN_DIFFU1() \
+	Yil_wall[l] = _DF(0.0);       \
+	Dim_Yil[l] = _DF(0.0);
 #endif // COP
 
 // for error out of Vis
@@ -31,7 +33,7 @@
 	ErYilw[g_id] = Yil_wall[l];
 
 #define MARCO_Err_VisFw() \
-	ErvisFw[n + Emax * id] = F_wall_v[n];
+	ErvisFw[bl.XYZmaxBlock * n + id] = F_wall_v[n];
 
 #else
 
@@ -42,8 +44,8 @@
 
 #if Visc_Diffu
 #define MARCO_VIS_Diffu()                                                                                  \
-	real_t rho_wall = ((rho[id_p1] + rho[id])) * _DF(0.5), CorrectTerm = _DF(0.0), Dim_Yil = _DF(1.0E-20); \
-	real_t hi_wall[NUM_SPECIES], Dim_wall[NUM_SPECIES], Yil_wall[NUM_SPECIES], Yi_wall[NUM_SPECIES];       \
+	real_t rho_wall = ((rho[id_p1] + rho[id])) * _DF(0.5), CorrectTerm = _DF(0.0);                         \
+	real_t hi_wall[NUM_SPECIES], Dim_wall[NUM_SPECIES], Yil_wall[NUM_SPECIES], Yi_wall[NUM_SPECIES], Dim_Yil[NUM_SPECIES]; \
 	for (int l = 0; l < NUM_SPECIES; l++)                                                                  \
 	{                                                                                                      \
 		int g_id_p1 = l + NUM_SPECIES * id_p1, g_id = l + NUM_SPECIES * id;                                \
@@ -52,7 +54,7 @@
 		Dim_wall[l] = ((Dkm_aver[g_id_p1] + Dkm_aver[g_id])) * _DF(0.5);                                   \
 		MARCO_VIS_COP_IN_DIFFU1();                                                                         \
 		/* visc flux for heat of diffusion */                                                              \
-		F_wall_v[4] += rho_wall * hi_wall[l] * Dim_Yil;                                                    \
+		F_wall_v[4] += rho_wall * hi_wall[l] * Dim_Yil[l];                                                 \
 		MARCO_Err_Dffu();                                                                                  \
 	}                                                                                                      \
 	/* visc flux for cop equations*/                                                                       \
@@ -60,7 +62,7 @@
 	for (int p = 5; p < Emax; p++) /* ADD Correction Term in X-direction*/                                 \
 	{                                                                                                      \
 		int p_temp = p - 5; /*CorrectTerm = 0.0 while not added in loop*/                                  \
-		F_wall_v[p] = rho_wall * Dim_Yil - Yi_wall[p_temp] * CorrectTerm;                                  \
+		F_wall_v[p] = rho_wall * Dim_Yil[p_temp] - Yi_wall[p_temp] * CorrectTerm;                          \
 	}
 #else // Visc_Diffu
 #define MARCO_VIS_Diffu()                                \
@@ -92,6 +94,6 @@
 	/* add viscous flux to fluxwall*/                      \
 	for (size_t n = 0; n < Emax; n++)                      \
 	{                                                      \
-		Flux_wall[n + Emax * id] -= F_wall_v[n];           \
+		Flux_wall[bl.XYZmaxBlock * n + id] -= F_wall_v[n];           \
 		MARCO_Err_VisFw();                                 \
 	}

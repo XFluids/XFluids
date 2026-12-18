@@ -15,7 +15,7 @@ real_t GetDt(sycl::queue &q, Block bl, Thermal &thermal, FlowData &fdata, real_t
     real_t *p = fdata.p;
     real_t *rho = fdata.rho;
 
-	int meshSize = bl.Xmax * bl.Ymax * bl.Zmax;
+	const long meshSize = XFLUIDS_MESH_CELLS(bl.Xmax, bl.Ymax, bl.Zmax);
 	auto local_ndrange = range<1>(bl.BlockSize); // size of workgroup
 	auto global_ndrange = range<1>(meshSize);
 

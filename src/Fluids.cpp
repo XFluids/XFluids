@@ -1,3 +1,9 @@
+#include <algorithm>
+#include <iomanip>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+
 #include "global_class.h"
 
 #include "sycl_kernels.hpp"
@@ -19,7 +25,7 @@ extern void YDirThetaItegralKernel(int i, int k, Block bl, real_t *y, real_t *Th
 	ThetaXe[X_inner * kk + ii] = _DF(0.0), ThetaN2[X_inner * kk + ii] = _DF(0.0), ThetaXN[X_inner * kk + ii] = _DF(0.0);
 	for (size_t j = bl.Bwidth_Y; j < bl.Ymax - bl.Bwidth_Y; j++)
 	{
-		int id = Xmax * Ymax * k + Xmax * j + i;
+		const long id = XFLUIDS_MESH_ID(Xmax, Ymax, i, j, k);
 		real_t *yi = &(y[NUM_SPECIES * id]);
 		ThetaXe[X_inner * kk + ii] += yi[bl.Xe_id];
 		ThetaN2[X_inner * kk + ii] += yi[bl.N2_id];
@@ -48,36 +54,45 @@ extern void EstimateFluidNANKernel(int i, int j, int k, int x_offset, int y_offs
 {
 	int Xmax = bl.Xmax;
 	int Ymax = bl.Ymax;
+	int Zmax = bl.Zmax;
 	if (i >= Xmax - bl.Bwidth_X)
 		return;
 	if (j >= Ymax - bl.Bwidth_Y)
 		return;
-	if (k >= bl.Zmax - bl.Bwidth_Z)
+	if (k >= Zmax - bl.Bwidth_Z)
 		return;
-	int id = (Xmax * Ymax * k + Xmax * j + i) * Emax;
+	const long id = XFLUIDS_MESH_ID(Xmax, Ymax, i, j, k);
+	const long XYZmaxBlock = XFLUIDS_MESH_CELLS(Xmax, Ymax, Zmax);
 
-	bool tempnegv = UI[0 + id] < 0 ? true : false;
-	if (tempnegv)
-		error_pos[0] += 10000;
+	bool tempnegv = false;
 	for (size_t ii = 0; ii < Emax; ii++)
 	{
-		bool thtemp = false;
-		thtemp = sycl::isnan(UI[ii + id]);
+		real_t U_value = UI[XYZmaxBlock * ii + id];
+		real_t LU_value = LUI[XYZmaxBlock * ii + id];
+
+		// Density and species partial densities must stay non-negative.
+		bool positive_variable = (ii == 0) || (ii >= 5);
+		bool thtemp = positive_variable && (U_value < _DF(0.0));
+		if (thtemp)
+			error_pos[ii] += 10000;
+		tempnegv = tempnegv || thtemp;
+
+		thtemp = sycl::isnan(U_value);
 		if (thtemp)
 			error_pos[ii] += 1100;
 		tempnegv = tempnegv || thtemp;
 
-		thtemp = sycl::isinf(UI[ii + id]);
+		thtemp = sycl::isinf(U_value);
 		if (thtemp)
 			error_pos[ii] += 1200;
 		tempnegv = tempnegv || thtemp;
 
-		thtemp = sycl::isnan(LUI[ii + id]);
+		thtemp = sycl::isnan(LU_value);
 		if (thtemp)
 			error_pos[ii] += 21;
 		tempnegv = tempnegv || thtemp;
 
-		thtemp = sycl::isinf(LUI[ii + id]);
+		thtemp = sycl::isinf(LU_value);
 		if (thtemp)
 			error_pos[ii] += 22;
 		tempnegv = tempnegv || thtemp;
@@ -88,8 +103,26 @@ extern void EstimateFluidNANKernel(int i, int j, int k, int x_offset, int y_offs
 
 Fluid::Fluid(Setup &setup) : Fs(setup), q(setup.q), rank(0), nranks(1), SBIOutIter(0)
 {
+	Ubak = nullptr;
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
 	MPI_BCs_time = 0.0;
 	MPI_trans_time = 0.0;
+	MPI_trans_sync_wait_time = 0.0;
+	MPI_trans_bytes = 0.0;
+	mpi_sendrecv_calls = 0.0;
+	for (int d = 0; d < 3; ++d)
+		mpi_dir_time[d] = 0.0, mpi_dir_bytes[d] = 0.0;
+	for (int f = 0; f < 6; ++f)
+		mpi_face_time[f] = 0.0, mpi_face_bytes[f] = 0.0;
+	mpi_time_getdt_sync_wait = 0.0f;
+	mpi_time_getdt_allreduce = 0.0f;
+	mpi_time_bc_sendrecv = 0.0f;
+	mpi_time_bc_pre_sendrecv_sync_wait = 0.0f;
+	mpi_time_bc_pair_phase_sync_wait = 0.0f;
+	mpi_time_bc_post_sendrecv_sync_wait = 0.0f;
+	mpi_time_fluid_misc_reduce = 0.0f;
+	mpi_time_fluid_misc_sync = 0.0f;
+#endif
 	error_patched_times = 0;
 #ifdef USE_MPI
 	rank = Fs.mpiTrans->myRank;
@@ -102,12 +135,14 @@ Fluid::Fluid(Setup &setup) : Fs(setup), q(setup.q), rank(0), nranks(1), SBIOutIt
 
 Fluid::~Fluid()
 {
-	// 设备内存
 	sycl::free(d_U, q);
 	sycl::free(d_U1, q);
 	sycl::free(d_LU, q);
-	sycl::free(Ubak, q);
-	sycl::free(d_eigen_local_x, q);
+
+	if (Ubak)
+		sycl::free(Ubak, q);
+
+    sycl::free(d_eigen_local_x, q);
 	sycl::free(d_eigen_local_y, q);
 	sycl::free(d_eigen_local_z, q);
 	sycl::free(d_fstate.rho, q);
@@ -122,7 +157,6 @@ Fluid::~Fluid()
 	sycl::free(d_fstate.e, q);
 	sycl::free(d_fstate.gamma, q);
 
-	// 释放主机内存
 	sycl::free(h_fstate.rho, q);
 	sycl::free(h_fstate.p, q);
 	sycl::free(h_fstate.c, q);
@@ -151,13 +185,14 @@ Fluid::~Fluid()
 			sycl::free(d_fstate.thermal_conduct_aver, q);
 		if (Visc_Diffu)
 		{
-			sycl::free(yi_min, q), sycl::free(yi_max, q);
-			sycl::free(Dim_min, q), sycl::free(Dim_max, q);
 			sycl::free(d_fstate.Dkm_aver, q);
 		}
 	}
 
 	sycl::free(uvw_c_max, q);
+	sycl::free(eigen_block_x, q);
+	sycl::free(eigen_block_y, q);
+	sycl::free(eigen_block_z, q);
 	sycl::free(d_FluxF, q), sycl::free(d_FluxG, q), sycl::free(d_FluxH, q);
 	sycl::free(d_wallFluxF, q), sycl::free(d_wallFluxG, q), sycl::free(d_wallFluxH, q);
 
@@ -251,6 +286,29 @@ Fluid::~Fluid()
 #endif // ESTIM_OUT
 }
 
+void Fluid::ResetRuntimeTimers()
+{
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	MPI_BCs_time = 0.0f;
+	MPI_trans_time = 0.0f;
+	MPI_trans_sync_wait_time = 0.0f;
+	MPI_trans_bytes = 0.0;
+	mpi_sendrecv_calls = 0.0;
+	for (int d = 0; d < 3; ++d)
+		mpi_dir_time[d] = 0.0, mpi_dir_bytes[d] = 0.0;
+	for (int f = 0; f < 6; ++f)
+		mpi_face_time[f] = 0.0, mpi_face_bytes[f] = 0.0;
+	mpi_time_getdt_sync_wait = 0.0f;
+	mpi_time_getdt_allreduce = 0.0f;
+	mpi_time_bc_sendrecv = 0.0f;
+	mpi_time_bc_pre_sendrecv_sync_wait = 0.0f;
+	mpi_time_bc_pair_phase_sync_wait = 0.0f;
+	mpi_time_bc_post_sendrecv_sync_wait = 0.0f;
+	mpi_time_fluid_misc_reduce = 0.0f;
+	mpi_time_fluid_misc_sync = 0.0f;
+#endif
+}
+
 void Fluid::initialize(int n)
 {
 	Fluid_name = Fluids_name[n]; // give a name to the fluid
@@ -269,11 +327,30 @@ void Fluid::initialize(int n)
 
 void Fluid::AllocateFluidMemory(sycl::queue &q)
 {
-	double this_msize = _DF(0.0);
-	int bytes = Fs.bytes, cellbytes = Fs.cellbytes;
-	int Kbytes = (Fs.bytes >> 10), Kcellbytes = (Fs.cellbytes >> 10);
+	auto bytes_to_mb = [](long n) -> long double {
+		return static_cast<long double>(n) / 1024.0L / 1024.0L;
+	};
+	auto bytes_to_gb = [](long double n) -> long double {
+		return n / 1024.0L / 1024.0L / 1024.0L;
+	};
+	long double this_msize = 0.0L;
+	const long bytes = Fs.bytes;
+	const long cellbytes = Fs.cellbytes;
+	const long double estimated_device_bytes =
+		static_cast<long double>(cellbytes) * (12.0L + (CHECKPOINT_RESTART ? 1.0L : 0.0L)) +
+		static_cast<long double>(bytes) * (12.0L + 2.0L * NUM_SPECIES) +
+		(Visc ? static_cast<long double>(bytes) * (14.0L + real_t(Visc_Heat) + real_t(Visc_Diffu) * NUM_SPECIES) : 0.0L);
+	const auto device_total_bytes = q.get_device().get_info<sycl::info::device::global_mem_size>();
+	if (estimated_device_bytes > static_cast<long double>(device_total_bytes))
+	{
+		std::ostringstream oss;
+		oss << std::fixed << std::setprecision(2)
+		    << "Estimated device memory requirement is " << bytes_to_gb(estimated_device_bytes)
+		    << " GB, but selected device reports " << bytes_to_gb(static_cast<long double>(device_total_bytes))
+		    << " GB. Reduce local resolution per GPU or reduce allocated fields.";
+		throw std::runtime_error(oss.str());
+	}
 
-	// 主机内存 (保持不变，Host内存通常由OS负责，初始化需求较低，且速度慢不宜memset)
 	{
 		h_U = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
 		h_U1 = static_cast<real_t *>(sycl::malloc_host(cellbytes, q));
@@ -289,36 +366,42 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 		h_fstate.e = static_cast<real_t *>(sycl::malloc_host(bytes, q));
 		h_fstate.gamma = static_cast<real_t *>(sycl::malloc_host(bytes, q));
 		h_fstate.y = static_cast<real_t *>(sycl::malloc_host(bytes * NUM_SPECIES, q));
-		MemMbSize = double(Kbytes >> 10) * (10.0 + NUM_SPECIES + 3.0 * Emax);
+		MemMbSize = bytes_to_mb(bytes) * (10.0L + NUM_SPECIES + 3.0L * Emax);
 		if (0 == rank)
 			std::cout << "Host memory malloced(primitive variables): " << MemMbSize << " MB/" << MemMbSize / 1024.0 << " GB" << std::endl;
 	}
 
-	// 设备内存 (添加 memset 0)
 	{
 		d_U = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
 		d_U1 = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
 		d_LU = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
+#if CHECKPOINT_RESTART
 		Ubak = static_cast<real_t *>(sycl::malloc_shared(cellbytes, q)); // shared memory may inside device
+#endif
 
 		// =============================================================
 		// [FIX] Initialize critical conservative variables to ZERO
-		// 防止 CPU 读取未初始化的垃圾数据导致 NaN
 		q.memset(d_U, 0, cellbytes);
 		q.memset(d_U1, 0, cellbytes);
 		q.memset(d_LU, 0, cellbytes);
+#if CHECKPOINT_RESTART
 		q.memset(Ubak, 0, cellbytes);
+#endif
 		// =============================================================
 
-		MemMbSize = double(Kcellbytes >> 10) * 4.0;
+		MemMbSize = bytes_to_mb(cellbytes) * (CHECKPOINT_RESTART ? 4.0L : 3.0L);
 		if (0 == rank)
-			std::cout << "Device memory malloced(conservative variables, checking_point file): " << MemMbSize << " MB, "
+			std::cout << "Device memory malloced(conservative variables"
+#if CHECKPOINT_RESTART
+					  << ", checking_point file"
+#endif
+					  << "): " << MemMbSize << " MB, "
 					  << MemMbSize / 1024.0 << " GB" << std::endl;
 
 		d_eigen_local_x = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
 		d_eigen_local_y = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
 		d_eigen_local_z = static_cast<real_t *>(sycl::malloc_device(cellbytes, q));
-		this_msize = double(Kcellbytes >> 10) * 3.0, MemMbSize += this_msize;
+		this_msize = bytes_to_mb(cellbytes) * 3.0L, MemMbSize += this_msize;
 		if (0 == rank)
 			std::cout << "Device memory malloced(eigen values): " << this_msize << " MB/" << this_msize / 1024.0 << " GB, "
 					  << "cumulative memory: " << MemMbSize << "MB, " << MemMbSize / 1024.0 << "GB." << std::endl;
@@ -338,12 +421,10 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 		d_fstate.y = static_cast<real_t *>(sycl::malloc_device(bytes * NUM_SPECIES, q));
 		d_fstate.hi = static_cast<real_t *>(sycl::malloc_device(bytes * NUM_SPECIES, q));
 		
-		// [Optional] 如果有些内核依赖原始变量为0，可以取消注释
-		// q.memset(d_fstate.rho, 0, bytes);
 		// q.memset(d_fstate.p, 0, bytes);
 		// ...
 
-		this_msize = double(Kbytes >> 10) * (12.0 + NUM_SPECIES * 2.0), MemMbSize += this_msize;
+		this_msize = bytes_to_mb(bytes) * (12.0L + NUM_SPECIES * 2.0L), MemMbSize += this_msize;
 		if (0 == rank)
 			std::cout << "Device memory malloced(primitive variables): " << this_msize << " MB/" << this_msize / 1024.0 << " GB, "
 					  << "cumulative memory: " << MemMbSize << "MB, " << MemMbSize / 1024.0 << "GB." << std::endl;
@@ -362,7 +443,7 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 				h_fstate.vxs[i] = static_cast<real_t *>(sycl::malloc_host(bytes, q));
 				d_fstate.vxs[i] = static_cast<real_t *>(sycl::malloc_device(bytes, q));
 			}
-			this_msize = double(Kbytes >> 10) * 13.0, MemMbSize += this_msize;
+			this_msize = bytes_to_mb(bytes) * 13.0L, MemMbSize += this_msize;
 			if (0 == rank)
 				std::cout << "Device memory malloced(velocity deflection, vorticity): " << this_msize << " MB/" << this_msize / 1024.0 << " GB, "
 						  << "cumulative memory: " << MemMbSize << "MB, " << MemMbSize / 1024.0 << "GB." << std::endl;
@@ -375,13 +456,9 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 				d_fstate.thermal_conduct_aver = static_cast<real_t *>(sycl::malloc_device(bytes, q));
 			if (Visc_Diffu) // // mass diffusion
 			{
-				yi_min = static_cast<real_t *>(sycl::malloc_shared(NUM_SPECIES * sizeof(real_t), q));
-				yi_max = static_cast<real_t *>(sycl::malloc_shared(NUM_SPECIES * sizeof(real_t), q));
-				Dim_min = static_cast<real_t *>(sycl::malloc_shared(NUM_SPECIES * sizeof(real_t), q));
-				Dim_max = static_cast<real_t *>(sycl::malloc_shared(NUM_SPECIES * sizeof(real_t), q));
 				d_fstate.Dkm_aver = static_cast<real_t *>(sycl::malloc_device(NUM_SPECIES * bytes, q));
 			}
-			this_msize = double(Kbytes >> 10) * (1.0 + real_t(Visc_Heat) + real_t(Visc_Diffu) * NUM_SPECIES), MemMbSize += this_msize;
+			this_msize = bytes_to_mb(bytes) * (1.0L + real_t(Visc_Heat) + real_t(Visc_Diffu) * NUM_SPECIES), MemMbSize += this_msize;
 			if (0 == rank)
 				std::cout << "Device memory malloced(viscosity): " << this_msize << " MB/" << this_msize / 1024.0 << " GB, "
 						  << "cumulative memory: " << MemMbSize << "MB, " << MemMbSize / 1024.0 << "GB." << std::endl;
@@ -398,7 +475,7 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 		
 		// =============================================================
 		// [FIX] Initialize Fluxes to ZERO
-		// 通量如果包含垃圾数据，会在边界重构时导致问题
+		// 闁岸鍣烘俊鍌涚亯閸栧懎鎯堥崹鍐ㄦ簢閺佺増宓侀敍灞肩窗閸︺劏绔熼悾宀勫櫢閺嬪嫭妞傜€佃壈鍤ч梻顕€顣?
 		q.memset(d_FluxF, 0, cellbytes);
 		q.memset(d_FluxG, 0, cellbytes);
 		q.memset(d_FluxH, 0, cellbytes);
@@ -407,13 +484,13 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 		q.memset(d_wallFluxH, 0, cellbytes);
 		// =============================================================
 
-		this_msize = double(Kcellbytes >> 10) * 6.0, MemMbSize += this_msize;
+		this_msize = bytes_to_mb(cellbytes) * 6.0L, MemMbSize += this_msize;
 		if (0 == rank)
 			std::cout << "Device memory malloced(Fluxes): " << this_msize << " MB/" << this_msize / 1024.0 << " GB, "
 					  << "cumulative memory: " << MemMbSize << "MB, " << MemMbSize / 1024.0 << "GB." << std::endl;
 	}
 
-	// 强制同步一次，确保内存清零完成
+	// 瀵搫鍩楅崥灞绢劄娑撯偓濞嗏槄绱濈涵顔荤箽閸愬懎鐡ㄥ〒鍛存祩鐎瑰本鍨?
 	q.wait();
 
 	// shared memory
@@ -422,7 +499,7 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 	eigen_block_y = static_cast<real_t *>(sycl::malloc_shared(Emax * sizeof(real_t), q));
 	eigen_block_z = static_cast<real_t *>(sycl::malloc_shared(Emax * sizeof(real_t), q));
 	
-	// 初始化 eigen_block 也是一个好习惯，防止 max reduction 出错
+	// 閸掓繂顫愰崠?eigen_block 娑旂喐妲告稉鈧稉顏勩偨娑旂姵鍎婚敍宀勬Щ濮?max reduction 閸戞椽鏁?
 	q.memset(uvw_c_max, 0, 6 * sizeof(real_t));
 	q.memset(eigen_block_x, 0, Emax * sizeof(real_t));
 	q.memset(eigen_block_y, 0, Emax * sizeof(real_t));
@@ -439,7 +516,7 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 		// bubble size for transverse bubble diameter
 		interface_point = static_cast<real_t *>(sycl::malloc_shared(6 * sizeof(real_t), q));
 		// molecular mixing fraction
-		int Size = Fs.BlSz.X_inner * Fs.BlSz.Z_inner * sizeof(real_t);
+		long Size = static_cast<long>(Fs.BlSz.X_inner) * static_cast<long>(Fs.BlSz.Z_inner) * sizeof(real_t);
 		d_fstate.thetaXe = static_cast<real_t *>(sycl::malloc_shared(Size, q));
 		d_fstate.thetaN2 = static_cast<real_t *>(sycl::malloc_shared(Size, q));
 		d_fstate.thetaXN = static_cast<real_t *>(sycl::malloc_shared(Size, q));
@@ -578,7 +655,7 @@ void Fluid::AllocateFluidMemory(sycl::queue &q)
 		std::cout << "Device Memory Total Usage: " << MemMbSize << " MB/" << MemMbSize / 1024.0 << " GB.\n";
 	}
 	
-	// 最后再同步一次，确保所有内存都分配好了且关键部分已清零
+	// 閺堚偓閸氬骸鍟€閸氬本顒炴稉鈧▎鈽呯礉绾喕绻氶幍鈧張澶婂敶鐎涙﹢鍏橀崚鍡涘帳婵傛垝绨℃稉鏂垮彠闁款噣鍎撮崚鍡楀嚒濞撳懘娴?
 	q.wait();
 }
 
@@ -787,7 +864,7 @@ void Fluid::GetTheta(sycl::queue &q)
 						   int j = index.get_global_id(1) + bl.Bwidth_Y;
 						   int k = index.get_global_id(2) + bl.Bwidth_Z;
 						   real_t y = j * bl.dy + bl.offy;
-						   int id = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i;
+						   const long id = XFLUIDS_MESH_ID(bl.Xmax, bl.Ymax, i, j, k);
 						   if (yi[id * NUM_SPECIES + bl.Xe_id] > Interface_line)
 							   temp_Ymin.combine(y), temp_Ymax.combine(y);
 					   });
@@ -810,7 +887,7 @@ void Fluid::GetTheta(sycl::queue &q)
 
 	if (ReactSources)
 	{
-		int meshSize = bl.Xmax * bl.Ymax * bl.Zmax;
+		const long meshSize = XFLUIDS_MESH_CELLS(bl.Xmax, bl.Ymax, bl.Zmax);
 		auto local_ndrange = range<1>(bl.BlockSize); // size of workgroup
 		auto global_ndrange = range<1>(meshSize);
 		for (size_t n = 0; n < NUM_SPECIES - 3; n++)
@@ -849,7 +926,7 @@ void Fluid::GetTheta(sycl::queue &q)
 					 int i = index.get_global_id(0) + bl.Bwidth_X;
 					 int j = index.get_global_id(1) + bl.Bwidth_Y;
 					 int k = index.get_global_id(2) + bl.Bwidth_Z;
-					 int id = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i;
+					 const long id = XFLUIDS_MESH_ID(bl.Xmax, bl.Ymax, i, j, k);
 					 temp_Sum_Sigma += vox_2[id] * bl.dx * bl.dy * bl.dz;
 					 temp_Sum_Sigma1 += rho[id] * vox_2[id] * bl.dx * bl.dy * bl.dz;
 				 });
@@ -859,6 +936,9 @@ void Fluid::GetTheta(sycl::queue &q)
 
 #ifdef USE_MPI
 	real_t Xmin, Xmax, Ymin, Ymax, Zmin, Zmax, Sumsigma, Sumsigma1, thetaYXN, thetaYXeN2, thetaYXe;
+#if MPI_TIMING_DETAIL
+	double mpi_reduce_start = MPI_Wtime();
+#endif
 	Fs.mpiTrans->communicator->allReduce(&(interface_point[2]), &Ymin, 1, Fs.mpiTrans->data_type, mpiUtils::MpiComm::MIN);
 	Fs.mpiTrans->communicator->allReduce(&(interface_point[3]), &Ymax, 1, Fs.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
 	// Fs.mpiTrans->communicator->allReduce(&(interface_point[0]), &Xmin, 1, Fs.mpiTrans->data_type, mpiUtils::MpiComm::MIN);
@@ -875,19 +955,38 @@ void Fluid::GetTheta(sycl::queue &q)
 	Fs.mpiTrans->communicator->allReduce(&(theta[1]), &thetaYXeN2, 1, Fs.mpiTrans->data_type, mpiUtils::MpiComm::SUM);
 	Fs.mpiTrans->communicator->allReduce(&(theta[2]), &thetaYXe, 1, Fs.mpiTrans->data_type, mpiUtils::MpiComm::SUM);
 
-	if (ReactSources)
-	{
+		if (ReactSources)
+		{
 		real_t pVar[NUM_SPECIES];
 		for (size_t n = 0; n < NUM_SPECIES - 3; n++)
 			Fs.mpiTrans->communicator->allReduce(&(pVar_max[n]), &pVar[n], 1, Fs.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
+#if MPI_TIMING_DETAIL
+		mpi_time_fluid_misc_reduce += static_cast<float>(MPI_Wtime() - mpi_reduce_start);
+		double mpi_sync_start = MPI_Wtime();
+#endif
 		Fs.mpiTrans->communicator->synchronize();
+#if MPI_TIMING_DETAIL
+		mpi_time_fluid_misc_sync += static_cast<float>(MPI_Wtime() - mpi_sync_start);
+#endif
 		for (size_t n = 0; n < NUM_SPECIES - 3; n++)
 			pVar_max[n] = pVar[n];
 	}
+	else
+	{
+#if MPI_TIMING_DETAIL
+		mpi_time_fluid_misc_reduce += static_cast<float>(MPI_Wtime() - mpi_reduce_start);
+#endif
+	}
 
-	// synchronize
-	Fs.mpiTrans->communicator->synchronize();
-	// give back to each rank
+		// synchronize
+#if MPI_TIMING_DETAIL
+		double mpi_sync_start = MPI_Wtime();
+#endif
+		Fs.mpiTrans->communicator->synchronize();
+#if MPI_TIMING_DETAIL
+		mpi_time_fluid_misc_sync += static_cast<float>(MPI_Wtime() - mpi_sync_start);
+#endif
+		// give back to each rank
 	interface_point[2] = Ymin, interface_point[3] = Ymax;
 	// interface_point[0] = Xmin, interface_point[1] = Xmax, interface_point[4] = Zmin, interface_point[5] = Zmax;
 	sigma[0] = Sumsigma, sigma[1] = Sumsigma1, theta[0] = thetaYXN, theta[1] = thetaYXeN2, theta[2] = thetaYXe;
@@ -897,15 +996,26 @@ void Fluid::GetTheta(sycl::queue &q)
 real_t Fluid::GetFluidDt(sycl::queue &q, const int Iter, const real_t physicalTime)
 {
 	real_t dt_ref = GetDt(q, Fs.BlSz, Fs.d_thermal, d_fstate, uvw_c_max);
+
 #ifdef USE_MPI
-	real_t lambda_x0, lambda_y0, lambda_z0, miu_max, rho_min;
-	Fs.mpiTrans->communicator->allReduce(&(uvw_c_max[0]), &lambda_x0, 1, Fs.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
-	Fs.mpiTrans->communicator->allReduce(&(uvw_c_max[1]), &lambda_y0, 1, Fs.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
-	Fs.mpiTrans->communicator->allReduce(&(uvw_c_max[2]), &lambda_z0, 1, Fs.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
-	Fs.mpiTrans->communicator->allReduce(&(uvw_c_max[3]), &miu_max, 1, Fs.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
-	Fs.mpiTrans->communicator->allReduce(&(uvw_c_max[4]), &rho_min, 1, Fs.mpiTrans->data_type, mpiUtils::MpiComm::MIN);
+#if MPI_TIMING_DETAIL
+	double mpi_sync_start = MPI_Wtime();
+#endif
 	Fs.mpiTrans->communicator->synchronize();
-	uvw_c_max[0] = lambda_x0, uvw_c_max[1] = lambda_y0, uvw_c_max[2] = lambda_z0, uvw_c_max[3] = miu_max, uvw_c_max[4] = rho_min;
+#if MPI_TIMING_DETAIL
+	mpi_time_getdt_sync_wait += static_cast<float>(MPI_Wtime() - mpi_sync_start);
+#endif
+	real_t reduced[5];
+#if MPI_TIMING_DETAIL
+	double mpi_reduce_start = MPI_Wtime();
+#endif
+	Fs.mpiTrans->communicator->allReduce(uvw_c_max, reduced, 4, Fs.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
+	Fs.mpiTrans->communicator->allReduce(&(uvw_c_max[4]), &(reduced[4]), 1, Fs.mpiTrans->data_type, mpiUtils::MpiComm::MIN);
+#if MPI_TIMING_DETAIL
+	mpi_time_getdt_allreduce += static_cast<float>(MPI_Wtime() - mpi_reduce_start);
+#endif
+
+	uvw_c_max[0] = reduced[0]; uvw_c_max[1] = reduced[1]; uvw_c_max[2] = reduced[2]; uvw_c_max[3] = reduced[3]; uvw_c_max[4] = reduced[4];
 
 	dt_ref = uvw_c_max[0] * Fs.BlSz._dx + uvw_c_max[1] * Fs.BlSz._dy + uvw_c_max[2] * Fs.BlSz._dz;
 	// real_t temp_vis = _DF(14.0 / 3.0) * miu_max / rho_min * uvw_c_max[5];
@@ -913,23 +1023,88 @@ real_t Fluid::GetFluidDt(sycl::queue &q, const int Iter, const real_t physicalTi
 	dt_ref = Fs.BlSz.CFLnumber / dt_ref;
 #endif // end USE_MPI
 
-	// Push a count
-	AllCountsPush(q, Iter, physicalTime);
+// 	// Push a count. AllCountsPush may do diagnostic allReduce calls; keep them
+// 	// out of getdt_allreduce and classify them as Fluid-local misc timing.
+// 	AllCountsPush(q, Iter, physicalTime);
 
 	return dt_ref;
 }
 
 void Fluid::BoundaryCondition(sycl::queue &q, BConditions BCs[6], int flag)
 {
-	std::chrono::high_resolution_clock::time_point start_time_x = std::chrono::high_resolution_clock::now();
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	xfluids_time_point start_time_x = XFluidsTimerNow();
+	for (int d = 0; d < 3; ++d)
+		mpi_dir_time[d] = 0.0, mpi_dir_bytes[d] = 0.0;
+	for (int f = 0; f < 6; ++f)
+		mpi_face_time[f] = 0.0, mpi_face_bytes[f] = 0.0;
+	auto mpi_bytes_this_call = [&]() -> double {
+		if (Fs.mpiTrans->nProcs <= 1)
+			return 0.0;
+		double bytes = 0.0;
+		const double real_bytes = static_cast<double>(sizeof(real_t));
+		if (Fs.mpiTrans->neighborsBC[XMIN] == BC_COPY) bytes += Fs.mpiTrans->Ghost_CellSz_x * real_bytes;
+		if (Fs.mpiTrans->neighborsBC[XMAX] == BC_COPY) bytes += Fs.mpiTrans->Ghost_CellSz_x * real_bytes;
+		if (Fs.mpiTrans->neighborsBC[YMIN] == BC_COPY) bytes += Fs.mpiTrans->Ghost_CellSz_y * real_bytes;
+		if (Fs.mpiTrans->neighborsBC[YMAX] == BC_COPY) bytes += Fs.mpiTrans->Ghost_CellSz_y * real_bytes;
+		if (Fs.mpiTrans->neighborsBC[ZMIN] == BC_COPY) bytes += Fs.mpiTrans->Ghost_CellSz_z * real_bytes;
+		if (Fs.mpiTrans->neighborsBC[ZMAX] == BC_COPY) bytes += Fs.mpiTrans->Ghost_CellSz_z * real_bytes;
+		return bytes;
+	};
+#endif
 
 	if (flag == 0)
-		MPI_trans_time += FluidBoundaryCondition(q, Fs, BCs, d_U);
+	{
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+		double pair_sync_wait_this_call = 0.0;
+		double pre_mpi_sync_wait_this_call = 0.0;
+		double post_mpi_sync_wait_this_call = 0.0;
+		MPI_trans_time += FluidBoundaryCondition(q, Fs, BCs, d_U, mpi_dir_time, mpi_dir_bytes,
+		                                         mpi_face_time, mpi_face_bytes,
+		                                         &pair_sync_wait_this_call,
+		                                         &pre_mpi_sync_wait_this_call,
+		                                         &post_mpi_sync_wait_this_call);
+		MPI_trans_sync_wait_time += static_cast<float>(pre_mpi_sync_wait_this_call
+		                                               + pair_sync_wait_this_call
+		                                               + post_mpi_sync_wait_this_call);
+		mpi_time_bc_sendrecv += static_cast<float>(mpi_dir_time[0] + mpi_dir_time[1] + mpi_dir_time[2]);
+		mpi_time_bc_pre_sendrecv_sync_wait += static_cast<float>(pre_mpi_sync_wait_this_call);
+		mpi_time_bc_pair_phase_sync_wait += static_cast<float>(pair_sync_wait_this_call);
+		mpi_time_bc_post_sendrecv_sync_wait += static_cast<float>(post_mpi_sync_wait_this_call);
+		mpi_sendrecv_calls += 1.0;
+#else
+		FluidBoundaryCondition(q, Fs, BCs, d_U);
+#endif
+	}
 	else
-		MPI_trans_time += FluidBoundaryCondition(q, Fs, BCs, d_U1);
+	{
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+		double pair_sync_wait_this_call = 0.0;
+		double pre_mpi_sync_wait_this_call = 0.0;
+		double post_mpi_sync_wait_this_call = 0.0;
+		MPI_trans_time += FluidBoundaryCondition(q, Fs, BCs, d_U1, mpi_dir_time, mpi_dir_bytes,
+		                                         mpi_face_time, mpi_face_bytes,
+		                                         &pair_sync_wait_this_call,
+		                                         &pre_mpi_sync_wait_this_call,
+		                                         &post_mpi_sync_wait_this_call);
+		MPI_trans_sync_wait_time += static_cast<float>(pre_mpi_sync_wait_this_call
+		                                               + pair_sync_wait_this_call
+		                                               + post_mpi_sync_wait_this_call);
+		mpi_time_bc_sendrecv += static_cast<float>(mpi_dir_time[0] + mpi_dir_time[1] + mpi_dir_time[2]);
+		mpi_time_bc_pre_sendrecv_sync_wait += static_cast<float>(pre_mpi_sync_wait_this_call);
+		mpi_time_bc_pair_phase_sync_wait += static_cast<float>(pair_sync_wait_this_call);
+		mpi_time_bc_post_sendrecv_sync_wait += static_cast<float>(post_mpi_sync_wait_this_call);
+		mpi_sendrecv_calls += 1.0;
+#else
+		FluidBoundaryCondition(q, Fs, BCs, d_U1);
+#endif
+	}
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	MPI_trans_bytes += mpi_bytes_this_call();
 
-	std::chrono::high_resolution_clock::time_point end_time_x = std::chrono::high_resolution_clock::now();
-	MPI_BCs_time += std::chrono::duration<float, std::milli>(end_time_x - start_time_x).count() * 1.0e-3f;
+	xfluids_time_point end_time_x = XFluidsTimerNow();
+	MPI_BCs_time += static_cast<float>(end_time_x - start_time_x);
+#endif
 }
 
 std::pair<bool, std::vector<float>> Fluid::UpdateFluidStates(sycl::queue &q, int flag)
@@ -953,11 +1128,11 @@ std::vector<float> Fluid::ComputeFluidLU(sycl::queue &q, int flag)
 	if (flag == 0)
 		return GetLU(q, Fs, Fs.BlSz, Fs.Boundarys, Fs.d_thermal, d_U, d_LU, d_FluxF, d_FluxG, d_FluxH, d_wallFluxF, d_wallFluxG, d_wallFluxH,
 					 material_property.Gamma, material_property.Mtrl_ind, d_fstate, d_eigen_local_x, d_eigen_local_y, d_eigen_local_z,
-					 d_eigen_l, d_eigen_r, uvw_c_max, eigen_block_x, eigen_block_y, eigen_block_z, yi_min, yi_max, Dim_min, Dim_max);
+					 d_eigen_l, d_eigen_r, uvw_c_max, eigen_block_x, eigen_block_y, eigen_block_z);
 	else
 		return GetLU(q, Fs, Fs.BlSz, Fs.Boundarys, Fs.d_thermal, d_U1, d_LU, d_FluxF, d_FluxG, d_FluxH, d_wallFluxF, d_wallFluxG, d_wallFluxH,
 					 material_property.Gamma, material_property.Mtrl_ind, d_fstate, d_eigen_local_x, d_eigen_local_y, d_eigen_local_z,
-					 d_eigen_l, d_eigen_r, uvw_c_max, eigen_block_x, eigen_block_y, eigen_block_z, yi_min, yi_max, Dim_min, Dim_max);
+					 d_eigen_l, d_eigen_r, uvw_c_max, eigen_block_x, eigen_block_y, eigen_block_z);
 }
 
 bool Fluid::EstimateFluidNAN(sycl::queue &q, int flag)
@@ -990,19 +1165,19 @@ bool Fluid::EstimateFluidNAN(sycl::queue &q, int flag)
 	bool *error;
 	int *error_pos;
 	error = middle::MallocShared<bool>(error, 1, q);
-	error_pos = middle::MallocShared<int>(error_pos, Emax + 3, q);
-	for (size_t n = 0; n < Emax + 3; n++)
+	error_pos = middle::MallocShared<int>(error_pos, Emax + 4, q);
+	for (size_t n = 0; n < Emax + 4; n++)
 		error_pos[n] = 0;
 	*error = false;
 
 	auto global_ndrange_max = range<3>(bl.X_inner, bl.Y_inner, bl.Z_inner);
 	Assign efk(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "EstimateFluidNANKernel");
-	std::chrono::high_resolution_clock::time_point runtime_ef_start = std::chrono::high_resolution_clock::now();
+	xfluids_time_point runtime_ef_start = XFluidsTimerNow();
 	q.submit([&](sycl::handler &h) {																					  // sycl::stream error_out(64 * 1024, 10, h);
-		 h.parallel_for(sycl::nd_range<3>(efk.global_nd(global_ndrange_max), efk.local_nd), [=](sycl::nd_item<3> index) { //
-			 int i = index.get_global_id(0) + x_offset;
+		 h.parallel_for(sycl::nd_range<3>(efk.global_nd_reverse_xyz(global_ndrange_max), efk.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+			 int i = index.get_global_id(2) + x_offset;
 			 int j = index.get_global_id(1) + y_offset;
-			 int k = index.get_global_id(2) + z_offset;
+			 int k = index.get_global_id(0) + z_offset;
 			 EstimateFluidNANKernel(i, j, k, x_offset, y_offset, z_offset, bl, error_pos, UI, LU, error);
 		 });
 	 })
@@ -1022,11 +1197,13 @@ bool Fluid::EstimateFluidNAN(sycl::queue &q, int flag)
 		else
 			std::cout << ") after the Reaction solver";
 		std::cout << " captured.\n  ERROR Code:\n";
-		std::cout << "    10000: negative value of U[0].\n";
+		std::cout << "    10000: negative value of U[ii] (checked for density and species partial densities).\n";
 		std::cout << "    1100: nanumber value of U[ii].\n";
 		std::cout << "    1200: infinite value of U[ii].\n";
 		std::cout << "    21: nanumber value of LU[ii].\n";
 		std::cout << "    22: infinite value of LU[ii].\n";
+		middle::Free(error, q);
+		middle::Free(error_pos, q);
 		return true;
 	}
 

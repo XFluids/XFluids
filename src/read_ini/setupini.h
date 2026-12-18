@@ -21,6 +21,7 @@ struct Setup
 public:
 	//--for-MPI&Device-----------------------
 	int myRank, nRanks;
+	int localRank, localRanks;
 	middle::device_t q;
 #ifdef USE_MPI
 	MpiTrans *mpiTrans;
@@ -30,7 +31,7 @@ public:
 	//--for-Running--------------------------
 	AppendParas apa;	  // runtime options
 	int nStepmax;		  // running steps
-	int bytes, cellbytes; // memory allocate
+	long bytes, cellbytes; // memory allocate
 	std::string WorkDir;
 	std::vector<OutFmt> OutTimeStamps;
 

@@ -13,6 +13,13 @@ IF(USE_MPI)
 			mpiUtils
 		)
 
+		target_compile_definitions(mpiPacks
+			PUBLIC
+			MPI_PAIR_SERIAL_SCHEDULE=$<BOOL:${MPI_PAIR_SERIAL_SCHEDULE}>
+			MPI_DIR_SERIAL_TIMER=$<BOOL:${MPI_DIR_SERIAL_TIMER}>
+			MPI_BOCAST_TRUE=$<BOOL:${MPI_BOCAST_TRUE}>
+		)
+
 		IF(SYCL_COMPILE_SYSTEM STREQUAL "ACPP")
 			add_sycl_to_target(TARGET mpiPacks)
 		ENDIF()

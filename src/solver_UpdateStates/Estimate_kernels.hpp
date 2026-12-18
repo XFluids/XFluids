@@ -13,15 +13,31 @@ extern void EstimateYiKernel(int i, int j, int k, Block bl, int *error_pos, bool
 	if (k >= bl.Zmax - bl.Bwidth_Z)
 		return;
 
-	int id_xm = (Xmax * Ymax * k + Xmax * j + (i - 1));
-	int id_xp = (Xmax * Ymax * k + Xmax * j + (i + 1));
-	real_t Dx = sycl::sqrt(rho[id_xp] / rho[id_xm]), D1x = _DF(1.0) / (Dx + _DF(1.0));
-	int id_ym = (Xmax * Ymax * k + Xmax * (j - 1) + i);
-	int id_yp = (Xmax * Ymax * k + Xmax * (j + 1) + i);
-	real_t Dy = sycl::sqrt(rho[id_yp] / rho[id_ym]), D1y = _DF(1.0) / (Dy + _DF(1.0));
-	int id_zm = (Xmax * Ymax * (k - 1) + Xmax * j + i);
-	int id_zp = (Xmax * Ymax * (k + 1) + Xmax * j + i);
-	real_t Dz = sycl::sqrt(rho[id_zp] / rho[id_zm]), D1z = _DF(1.0) / (Dz + _DF(1.0));
+	int id = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i;
+	int id_xm = id, id_xp = id;
+	int id_ym = id, id_yp = id;
+	int id_zm = id, id_zp = id;
+	real_t Dx = _DF(1.0), D1x = _DF(0.5);
+	real_t Dy = _DF(1.0), D1y = _DF(0.5);
+	real_t Dz = _DF(1.0), D1z = _DF(0.5);
+	if (bl.DimX)
+	{
+		id_xm = (Xmax * Ymax * k + Xmax * j + (i - 1));
+		id_xp = (Xmax * Ymax * k + Xmax * j + (i + 1));
+		Dx = sycl::sqrt(rho[id_xp] / rho[id_xm]), D1x = _DF(1.0) / (Dx + _DF(1.0));
+	}
+	if (bl.DimY)
+	{
+		id_ym = (Xmax * Ymax * k + Xmax * (j - 1) + i);
+		id_yp = (Xmax * Ymax * k + Xmax * (j + 1) + i);
+		Dy = sycl::sqrt(rho[id_yp] / rho[id_ym]), D1y = _DF(1.0) / (Dy + _DF(1.0));
+	}
+	if (bl.DimZ)
+	{
+		id_zm = (Xmax * Ymax * (k - 1) + Xmax * j + i);
+		id_zp = (Xmax * Ymax * (k + 1) + Xmax * j + i);
+		Dz = sycl::sqrt(rho[id_zp] / rho[id_zm]), D1z = _DF(1.0) / (Dz + _DF(1.0));
+	}
 
 	real_t theta = _DF(0.0);
 	if (bl.DimX)
@@ -31,14 +47,13 @@ extern void EstimateYiKernel(int i, int j, int k, Block bl, int *error_pos, bool
 	if (bl.DimZ)
 		theta += _DF(1.0);
 
-	int id = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i;
 	bool spc = false, spcnan = false, spcs[NUM_SPECIES], spcnans[NUM_SPECIES];
 	bool rhonan = (rho[id] < 0) || sycl::isnan(rho[id]) || sycl::isinf(rho[id]);
 
 	if (rhonan)
 		error_pos[NUM_SPECIES + 1] = 1;
 #ifdef COP
-	real_t *yi = &(y[NUM_SPECIES * id]), *U = &(UI[Emax * id]), _theta = _DF(1.0) / theta;
+	real_t *yi = &(y[NUM_SPECIES * id]), _theta = _DF(1.0) / theta;
 	for (size_t n2 = 0; n2 < NUM_SPECIES; n2++) // nan yi
 	{
 		spcs[n2] = (yi[n2] < _DF(1e-20) || yi[n2] > _DF(1.0));
@@ -114,15 +129,30 @@ extern void EstimatePrimitiveVarKernel(int i, int j, int k, Block bl, Thermal th
 		return;
 
 	int id = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i;
-	int id_xm = (Xmax * Ymax * k + Xmax * j + (i - 1));
-	int id_xp = (Xmax * Ymax * k + Xmax * j + (i + 1));
-	real_t Dx = sycl::sqrt(rho[id_xp] / rho[id_xm]), D1x = _DF(1.0) / (Dx + _DF(1.0));
-	int id_ym = (Xmax * Ymax * k + Xmax * (j - 1) + i);
-	int id_yp = (Xmax * Ymax * k + Xmax * (j + 1) + i);
-	real_t Dy = sycl::sqrt(rho[id_yp] / rho[id_ym]), D1y = _DF(1.0) / (Dy + _DF(1.0));
-	int id_zm = (Xmax * Ymax * (k - 1) + Xmax * j + i);
-	int id_zp = (Xmax * Ymax * (k + 1) + Xmax * j + i);
-	real_t Dz = sycl::sqrt(rho[id_zp] / rho[id_zm]), D1z = _DF(1.0) / (Dz + _DF(1.0));
+	int id_xm = id, id_xp = id;
+	int id_ym = id, id_yp = id;
+	int id_zm = id, id_zp = id;
+	real_t Dx = _DF(1.0), D1x = _DF(0.5);
+	real_t Dy = _DF(1.0), D1y = _DF(0.5);
+	real_t Dz = _DF(1.0), D1z = _DF(0.5);
+	if (bl.DimX)
+	{
+		id_xm = (Xmax * Ymax * k + Xmax * j + (i - 1));
+		id_xp = (Xmax * Ymax * k + Xmax * j + (i + 1));
+		Dx = sycl::sqrt(rho[id_xp] / rho[id_xm]), D1x = _DF(1.0) / (Dx + _DF(1.0));
+	}
+	if (bl.DimY)
+	{
+		id_ym = (Xmax * Ymax * k + Xmax * (j - 1) + i);
+		id_yp = (Xmax * Ymax * k + Xmax * (j + 1) + i);
+		Dy = sycl::sqrt(rho[id_yp] / rho[id_ym]), D1y = _DF(1.0) / (Dy + _DF(1.0));
+	}
+	if (bl.DimZ)
+	{
+		id_zm = (Xmax * Ymax * (k - 1) + Xmax * j + i);
+		id_zp = (Xmax * Ymax * (k + 1) + Xmax * j + i);
+		Dz = sycl::sqrt(rho[id_zp] / rho[id_zm]), D1z = _DF(1.0) / (Dz + _DF(1.0));
+	}
 
 	real_t theta = _DF(1.0), Theta = _DF(0.0);
 	if (bl.DimX)

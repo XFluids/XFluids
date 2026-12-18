@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "global_setup.h"
 #include "Flux_discrete.h"
@@ -25,32 +25,35 @@ extern void GetInnerCellCenterDerivativeKernel(int i, int j, int k, Block bl, re
 	int id = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i;
 	real_t Dmp[9] = {_DF(0.0), _DF(0.0), _DF(0.0), _DF(0.0), _DF(0.0), _DF(0.0), _DF(0.0), _DF(0.0), _DF(0.0)};
 
-	real_t _dx = bl._dx;
-	int id_m1_x = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i - 1;
-	int id_p1_x = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i + 1;
-	// int id_m2_x = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i - 2;
-	// int id_p2_x = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i + 2;
-	Dmp[ducx] = ((u[id_p1_x] - u[id_m1_x])) * _dx * _DF(0.5) * bl.DimX_t;
-	Dmp[dvcx] = ((v[id_p1_x] - v[id_m1_x])) * _dx * _DF(0.5) * bl.DimX_t * bl.DimY_t;
-	Dmp[dwcx] = ((w[id_p1_x] - w[id_m1_x])) * _dx * _DF(0.5) * bl.DimX_t * bl.DimZ_t;
+	if (bl.DimX)
+	{
+		real_t _dx = bl._dx;
+		int id_m1_x = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i - 1;
+		int id_p1_x = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i + 1;
+		Dmp[ducx] = ((u[id_p1_x] - u[id_m1_x])) * _dx * _DF(0.5) * bl.DimX_t;
+		Dmp[dvcx] = ((v[id_p1_x] - v[id_m1_x])) * _dx * _DF(0.5) * bl.DimX_t * bl.DimY_t;
+		Dmp[dwcx] = ((w[id_p1_x] - w[id_m1_x])) * _dx * _DF(0.5) * bl.DimX_t * bl.DimZ_t;
+	}
 
-	real_t _dy = bl._dy;
-	int id_m1_y = bl.Xmax * bl.Ymax * k + bl.Xmax * (j - 1) + i;
-	int id_p1_y = bl.Xmax * bl.Ymax * k + bl.Xmax * (j + 1) + i;
-	// int id_m2_y = bl.Xmax * bl.Ymax * k + bl.Xmax * (j - 2) + i;
-	// int id_p2_y = bl.Xmax * bl.Ymax * k + bl.Xmax * (j + 2) + i;
-	Dmp[ducy] = ((u[id_p1_y] - u[id_m1_y])) * _dy * _DF(0.5) * bl.DimY_t * bl.DimX_t;
-	Dmp[dvcy] = ((v[id_p1_y] - v[id_m1_y])) * _dy * _DF(0.5) * bl.DimY_t;
-	Dmp[dwcy] = ((w[id_p1_y] - w[id_m1_y])) * _dy * _DF(0.5) * bl.DimY_t * bl.DimZ_t;
+	if (bl.DimY)
+	{
+		real_t _dy = bl._dy;
+		int id_m1_y = bl.Xmax * bl.Ymax * k + bl.Xmax * (j - 1) + i;
+		int id_p1_y = bl.Xmax * bl.Ymax * k + bl.Xmax * (j + 1) + i;
+		Dmp[ducy] = ((u[id_p1_y] - u[id_m1_y])) * _dy * _DF(0.5) * bl.DimY_t * bl.DimX_t;
+		Dmp[dvcy] = ((v[id_p1_y] - v[id_m1_y])) * _dy * _DF(0.5) * bl.DimY_t;
+		Dmp[dwcy] = ((w[id_p1_y] - w[id_m1_y])) * _dy * _DF(0.5) * bl.DimY_t * bl.DimZ_t;
+	}
 
-	real_t _dz = bl._dz;
-	int id_m1_z = bl.Xmax * bl.Ymax * (k - 1) + bl.Xmax * j + i;
-	int id_p1_z = bl.Xmax * bl.Ymax * (k + 1) + bl.Xmax * j + i;
-	// int id_m2_z = bl.Xmax * bl.Ymax * (k - 2) + bl.Xmax * j + i;
-	// int id_p2_z = bl.Xmax * bl.Ymax * (k + 2) + bl.Xmax * j + i;
-	Dmp[ducz] = ((u[id_p1_z] - u[id_m1_z])) * _dz * _DF(0.5) * bl.DimZ_t * bl.DimX_t;
-	Dmp[dvcz] = ((v[id_p1_z] - v[id_m1_z])) * _dz * _DF(0.5) * bl.DimZ_t * bl.DimY_t;
-	Dmp[dwcz] = ((w[id_p1_z] - w[id_m1_z])) * _dz * _DF(0.5) * bl.DimZ_t;
+	if (bl.DimZ)
+	{
+		real_t _dz = bl._dz;
+		int id_m1_z = bl.Xmax * bl.Ymax * (k - 1) + bl.Xmax * j + i;
+		int id_p1_z = bl.Xmax * bl.Ymax * (k + 1) + bl.Xmax * j + i;
+		Dmp[ducz] = ((u[id_p1_z] - u[id_m1_z])) * _dz * _DF(0.5) * bl.DimZ_t * bl.DimX_t;
+		Dmp[dvcz] = ((v[id_p1_z] - v[id_m1_z])) * _dz * _DF(0.5) * bl.DimZ_t * bl.DimY_t;
+		Dmp[dwcz] = ((w[id_p1_z] - w[id_m1_z])) * _dz * _DF(0.5) * bl.DimZ_t;
+	}
 
 	Vde[ducx][id] = Dmp[ducx];
 	Vde[dvcx][id] = Dmp[dvcx];
@@ -82,7 +85,6 @@ extern void GetInnerCellCenterDerivativeKernel(int i, int j, int k, Block bl, re
  */
 extern void GetWallViscousFluxX(int i, int j, int k, Block bl, real_t *Flux_wall, real_t *viscosity_aver, real_t *thermal_conduct_aver, real_t *Dkm_aver,
 								real_t *T, real_t *rho, real_t *hi, real_t *Yi, real_t *u, real_t *v, real_t *w, real_t *const *Vde,
-								real_t *Yil_limiter, real_t *Diffu_limiter,
 								real_t *ErvisFw, real_t *ErDimw, real_t *Erhiw, real_t *ErYiw, real_t *ErYilw)
 { // compute Physical、Visc_Heat、Visc_Diffu viscity in this function
 	if (i >= bl.X_inner + bl.Bwidth_X)
@@ -123,7 +125,6 @@ extern void GetWallViscousFluxX(int i, int j, int k, Block bl, real_t *Flux_wall
 
 extern void GetWallViscousFluxY(int i, int j, int k, Block bl, real_t *Flux_wall, real_t *viscosity_aver, real_t *thermal_conduct_aver, real_t *Dkm_aver,
 								real_t *T, real_t *rho, real_t *hi, real_t *Yi, real_t *u, real_t *v, real_t *w, real_t *const *Vde,
-								real_t *Yil_limiter, real_t *Diffu_limiter,
 								real_t *ErvisFw, real_t *ErDimw, real_t *Erhiw, real_t *ErYiw, real_t *ErYilw)
 { // compute Physical、Visc_Heat、Visc_Diffu viscity in this function
 	if (i >= bl.X_inner + bl.Bwidth_X)
@@ -164,7 +165,6 @@ extern void GetWallViscousFluxY(int i, int j, int k, Block bl, real_t *Flux_wall
 
 extern void GetWallViscousFluxZ(int i, int j, int k, Block bl, real_t *Flux_wall, real_t *viscosity_aver, real_t *thermal_conduct_aver, real_t *Dkm_aver,
 								real_t *T, real_t *rho, real_t *hi, real_t *Yi, real_t *u, real_t *v, real_t *w, real_t *const *Vde,
-								real_t *Yil_limiter, real_t *Diffu_limiter,
 								real_t *ErvisFw, real_t *ErDimw, real_t *Erhiw, real_t *ErYiw, real_t *ErYilw)
 { // compute Physical、Visc_Heat、Visc_Diffu viscity in this function
 	if (i >= bl.X_inner + bl.Bwidth_X)
@@ -192,6 +192,17 @@ extern void GetWallViscousFluxZ(int i, int j, int k, Block bl, real_t *Flux_wall
 
 	f_y = mue * ((v[id_p1] - v[id])) * _dl * bl.DimY_t;
 	f_y += mue * ((Dwcy[id_p1] + Dwcy[id])) * _DF(0.5) * bl.DimY_t;
+
+	f_z = (_DF(2.0) * mue + lamada) * ((w[id_p1] - w[id])) * _dl;
+	f_z += lamada * ((Ducx[id_p1] + Ducx[id]) + (Dvcy[id_p1] + Dvcy[id])) * _DF(0.5);
+
+	u_hlf = ((u[id_p1] + u[id])) * _DF(0.5) * bl.DimX_t;
+	v_hlf = ((v[id_p1] + v[id])) * _DF(0.5) * bl.DimY_t;
+	w_hlf = ((w[id_p1] + w[id])) * _DF(0.5);
+
+	MARCO_VISCFLUX();
+}
+t;
 
 	f_z = (_DF(2.0) * mue + lamada) * ((w[id_p1] - w[id])) * _dl;
 	f_z += lamada * ((Ducx[id_p1] + Ducx[id]) + (Dvcy[id_p1] + Dvcy[id])) * _DF(0.5);

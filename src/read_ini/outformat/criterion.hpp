@@ -12,7 +12,7 @@ class Criterion
 	bool is_num;
 	real_t *var, line;
 	int opera;
-	size_t num, num_id;
+	long num, num_id;
 
 public:
 	Criterion(std::vector<std::string> str, std::vector<std::string> species_list,
@@ -72,7 +72,7 @@ public:
 		}
 	};
 
-	bool in_range(const int id)
+	bool in_range(const long id)
 	{
 		real_t rvar = var[id * num + num_id];
 		bool in_size = false;

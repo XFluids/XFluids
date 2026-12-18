@@ -14,17 +14,16 @@ extern void PositivityPreservingKernel(int i, int j, int k, int id_l, int id_r, 
 		return;
 
 	real_t T_l = T[id_l], T_r = T[id_r];
-	id_l *= Emax, id_r *= Emax;
-	// stream << "eps: " << epsilon[0] << " " << epsilon[3] << " " << epsilon[5] << " " << epsilon[NUM_SPECIES + 1] << "\n";
-	// int id_l = (Xmax * Ymax * k + Xmax * j + i) * Emax;
-	// int id_r = (Xmax * Ymax * k + Xmax * j + i + 1) * Emax;
+	const long XYZmaxBlock = bl.XYZmaxBlock;
 	// Positivity preserving flux limiter form Dr.Hu.https://www.sciencedirect.com/science/article/pii/S0021999113000557, expand to multicomponent, need positivity Initial value
-	real_t rho_min, theta, theta_u, theta_p, F_LF[Emax], FF_LF[Emax], FF[Emax], *UU = &(UI[id_l]), *UP = &(UI[id_r]); // UU[Emax], UP[Emax],
+	real_t rho_min, theta, theta_u, theta_p, F_LF[Emax], FF_LF[Emax], FF[Emax], UU[Emax], UP[Emax];
 	for (int n = 0; n < Emax; n++)
 	{
-		F_LF[n] = _DF(0.5) * (Fl[n + id_l] + Fl[n + id_r] + lambda_0 * (UI[n + id_l] - UI[n + id_r])); // FF_LF == F_(i+1/2) of Lax-Friedrichs
-		FF_LF[n] = _DF(2.0) * lambda * F_LF[n];														   // U_i^+ == (U_i^n-FF_LF)
-		FF[n] = _DF(2.0) * lambda * Fwall[n + id_l];												   // FF from original high accuracy scheme
+		UU[n] = UI[XYZmaxBlock * n + id_l];
+		UP[n] = UI[XYZmaxBlock * n + id_r];
+		F_LF[n] = _DF(0.5) * (Fl[XYZmaxBlock * n + id_l] + Fl[XYZmaxBlock * n + id_r] + lambda_0 * (UU[n] - UP[n])); // FF_LF == F_(i+1/2) of Lax-Friedrichs
+		FF_LF[n] = _DF(2.0) * lambda * F_LF[n];
+		FF[n] = _DF(2.0) * lambda * Fwall[XYZmaxBlock * n + id_l];
 	}
 
 	// // correct for positive density
@@ -39,7 +38,7 @@ extern void PositivityPreservingKernel(int i, int j, int k, int id_l, int id_r, 
 	for (int n = 0; n < Emax; n++)
 	{
 		FF[n] = (_DF(1.0) - theta) * FF_LF[n] + theta * FF[n];
-		Fwall[n + id_l] = (_DF(1.0) - theta) * F_LF[n] + theta * Fwall[n + id_l];
+		Fwall[XYZmaxBlock * n + id_l] = (_DF(1.0) - theta) * F_LF[n] + theta * Fwall[XYZmaxBlock * n + id_l];
 	}
 
 	// // correct for yi // need Ini of yi > 0(1.0e-10 set)
@@ -67,6 +66,6 @@ extern void PositivityPreservingKernel(int i, int j, int k, int id_l, int id_r, 
 		}
 		theta = sycl::min(theta_u, theta_p);
 		for (int nn = 0; nn < Emax; nn++)
-			Fwall[nn + id_l] = (_DF(1.0) - theta) * F_LF[nn] + theta * Fwall[nn + id_l];
+			Fwall[XYZmaxBlock * nn + id_l] = (_DF(1.0) - theta) * F_LF[nn] + theta * Fwall[XYZmaxBlock * nn + id_l];
 	}
 }

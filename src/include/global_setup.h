@@ -4,6 +4,10 @@
 #include <fstream>
 #include <sstream>
 #include <iostream>
+#include <chrono>
+#ifdef USE_MPI
+#include <mpi.h>
+#endif
 // //  using sample settings
 #ifdef COP
 #include "case_setup.h"
@@ -13,6 +17,22 @@
 #include "compile_sycl.h"
 #include "global_marco.h"
 #include "global_undef.h"
+
+using xfluids_time_point = double;
+
+inline xfluids_time_point XFluidsTimerNow()
+{
+#ifdef USE_MPI
+	return MPI_Wtime();
+#else
+	return std::chrono::duration<double>(std::chrono::high_resolution_clock::now().time_since_epoch()).count();
+#endif
+}
+
+inline float XFluidsTimerElapsed(xfluids_time_point start_time)
+{
+	return static_cast<float>(XFluidsTimerNow() - start_time);
+}
 
 #define MAX_SPECIES NUM_SPECIES
 
@@ -69,7 +89,7 @@ const int stencil_size = 6; // "6" for <=6 order, "8"" for >6 order
 // for nodemisonlizing
 const real_t Reference_params[8] = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0};
 // 0: l_ref(unit :m), 1: rho_ref(unit :kg/m3)(air), 2: p_ref(unit :Pa)(air),
-// 3: T_ref(unit :K), 4:W0_ref(air mole mass,unit :g/mol) 5:μ_ref(unit:Pa.s=kg/(m.s))(air)
+// 3: T_ref(unit :K), 4:W0_ref(air mole mass,unit :g/mol) 5:?_ref(unit:Pa.s=kg/(m.s))(air)
 // 6: t_ref(unit :s), 7:ReynoldsNumber=rho_ref*u_ref*l_ref/vis_ref
 
 // =======================================================
@@ -134,14 +154,14 @@ enum VdeType
 
 enum Specie_chara
 {
-	geo = 0,		// 0:monoatom,1:nonpolar(linear) molecule,2:polar molecule//极性
-	epsilon_kB = 1, // epsilon: Lennard-Jones potential well depth;unit:K//势井深度
-	d = 2,			// Lennard-Jones collision diameter ,unit: angstroms,10e-10m//碰撞直径in 4-3;
-	mue = 3,		// dipole moment,unit:Debye(m);//偶极距
-	alpha = 4,		// polarizability;unit:cubic angstrom//极化率
+	geo = 0,		// 0:monoatom,1:nonpolar(linear) molecule,2:polar molecule//??
+	epsilon_kB = 1, // epsilon: Lennard-Jones potential well depth;unit:K//????
+	d = 2,			// Lennard-Jones collision diameter ,unit: angstroms,10e-10m//????in 4-3;
+	mue = 3,		// dipole moment,unit:Debye(m);//???
+	alpha = 4,		// polarizability;unit:cubic angstrom//???
 	Zrot_298 = 5,	// rotational relaxation collision Zrot at 298K;
 	Wi = 6,			// molar mass, unit: g/mol;
-	Vis = 7,		// Miu; 动力粘度 Pa/s;
+	Vis = 7,		// Miu; ???? Pa/s;
 	SID = 8
 };
 
@@ -155,7 +175,7 @@ enum Direction
 
 enum MpiCpyType
 {
-	BorToBuf = 0, // Border指的是与边界相邻的四个网格点
+	BorToBuf = 0, // Border??????????????
 	BufToBC = 1
 };
 
@@ -164,6 +184,7 @@ typedef struct
 	int Xmax, Ymax, Zmax;
 	int X_inner, Y_inner, Z_inner;
 	int Bwidth_X, Bwidth_Y, Bwidth_Z;
+	long XYZmaxBlock;
 } MeshSize;
 
 typedef struct
@@ -182,6 +203,7 @@ typedef struct
 	MeshSize Ms;
 	int Bwidth_X, Bwidth_Y, Bwidth_Z; // Bounadry Width
 	int Xmax, Ymax, Zmax, X_inner, Y_inner, Z_inner;
+	long XYZmaxBlock;
 	//--for-Domain-size----------------------
 	real_t Domain_xmin, Domain_ymin, Domain_zmin;
 	real_t Domain_xmax, Domain_ymax, Domain_zmax;
@@ -209,7 +231,7 @@ typedef struct
 
 typedef struct
 {
-	real_t *React_ThirdCoef, *Rargus;					 // 从文件读的Reaction参数数据放在Rargus这个指针的空间里方便GPU调用，排布顺序是A,B,E,AA,BB,EE
+	real_t *React_ThirdCoef, *Rargus;					 // ?????Reaction??????Rargus??????????GPU????????A,B,E,AA,BB,EE
 	int *Nu_b_, *Nu_f_, *Nu_d_, *react_type, *third_ind; // for forward && back reaction
 	int **reaction_list, **reactant_list, **product_list, **species_list, *rns, *rts, *pls, *sls;
 } Reaction;

@@ -15,6 +15,16 @@ Assign::Assign(size_t x, size_t y, size_t z, std::string T) : local_nd(sycl::ran
 #endif
 }
 
+sycl::range<3> Assign::reverse_xyz(sycl::range<3> nd)
+{
+	return sycl::range<3>(nd[2], nd[1], nd[0]);
+}
+
+sycl::range<3> Assign::reverse_xyz(size_t x, size_t y, size_t z)
+{
+	return sycl::range<3>(z, y, x);
+}
+
 sycl::range<3> Assign::global_nd(sycl::range<3> gnd)
 {
 	return global_nd(gnd, this->local_nd);
@@ -43,6 +53,21 @@ sycl::range<3> Assign::global_nd(size_t x, size_t y, size_t z, sycl::range<3> ln
 	temp[2] = (z + lnd[2] - 1) / lnd[2] * lnd[2];
 
 	return temp;
+}
+
+sycl::range<3> Assign::global_nd_reverse_xyz(sycl::range<3> gnd)
+{
+	return global_nd(reverse_xyz(gnd), local_nd_reverse_xyz());
+}
+
+sycl::range<3> Assign::global_nd_reverse_xyz(size_t x, size_t y, size_t z)
+{
+	return global_nd_reverse_xyz(sycl::range<3>(x, y, z));
+}
+
+sycl::range<3> Assign::local_nd_reverse_xyz()
+{
+	return reverse_xyz(this->local_nd);
 }
 
 Assign Assign::Time(float t)

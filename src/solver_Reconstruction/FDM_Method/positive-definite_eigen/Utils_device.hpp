@@ -34,6 +34,8 @@ SYCL_DEVICE inline real_t get_DpDrhoi(const real_t hin, const real_t Rin, const 
 	return temp;
 }
 
+
+#ifdef COP
 /**
  * @brief compute Roe-averaged sound speed of multicomponent flows
  * @param zi: for eigen matrix
@@ -77,6 +79,7 @@ SYCL_DEVICE inline real_t SoundSpeedMultiSpecies(real_t *zi, real_t &b1, real_t 
 
 	return csqr;
 }
+#endif //   COP
 
 /**
  * @brief calculate c^2, b1, b3 of the mixture at given point
@@ -97,6 +100,7 @@ SYCL_DEVICE inline real_t get_CopC2(real_t *z, real_t &b1, real_t &b3, real_t co
 	return _CopC2;
 }
 
+#ifdef COP
 // =======================================================
 //    get c2 #ifdef COP inside Reconstructflux
 SYCL_DEVICE inline real_t ReconstructSoundSpeed(Thermal thermal, size_t const id_l, size_t const id_r,
@@ -138,3 +142,4 @@ SYCL_DEVICE inline real_t ReconstructSoundSpeed(Thermal thermal, size_t const id
 	// // return value
 	return c2;
 }
+#endif // COP

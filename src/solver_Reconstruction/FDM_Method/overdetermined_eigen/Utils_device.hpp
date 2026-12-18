@@ -3,6 +3,7 @@
 #include "Eigen_callback.h"
 #include "../../Recon_device.hpp"
 
+#ifdef COP
 // =======================================================
 //    get c2 #ifdef COP inside Reconstructflux
 inline real_t ReconstructSoundSpeed(Thermal thermal, size_t const id_l, size_t const id_r,
@@ -53,3 +54,4 @@ inline real_t ReconstructSoundSpeed(Thermal thermal, size_t const id_l, size_t c
 	// // return value
 	return c2;
 }
+#endif // COP

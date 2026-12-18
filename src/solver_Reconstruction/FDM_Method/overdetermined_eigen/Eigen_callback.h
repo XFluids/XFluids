@@ -30,14 +30,14 @@
 		MARCO_ROE_LEFT; /* eigen_r actually */                                                                                          \
 		/* RoeAverageLeft_x(n, eigen_lr, eigen_value, z, _yi, c2, _rho, _u, _v, _w, _H, b1, b3, Gamma0); get eigen_l */                 \
 		eigen_local_max = eigen_value;                                                                                                  \
-		real_t lambda_l = eigen_local[Emax * id_l + n];                                                                                 \
-		real_t lambda_r = eigen_local[Emax * id_r + n];                                                                                 \
+		real_t lambda_l = eigen_local[(Xmax * Ymax * Zmax) * n + id_l];                                                                                 \
+		real_t lambda_r = eigen_local[(Xmax * Ymax * Zmax) * n + id_r];                                                                                 \
 		if (lambda_l * lambda_r < _DF(0.0))                                                                                             \
 		{                                                                                                                               \
 			for (int m = -stencil_P; m < stencil_size - stencil_P; m++)                                                                 \
 			{ /* int _i_1 = i + m, _j_1 = j, _k_1 = k; Xmax * Ymax * k + Xmax * j + i + m */                                            \
 				int id_local_1 = Xmax * Ymax * (_k_1) + Xmax * (_j_1) + (_i_1);                                                         \
-				eigen_local_max = sycl::max(eigen_local_max, sycl::fabs(eigen_local[Emax * id_local_1 + n])); /* local lax-friedrichs*/ \
+				eigen_local_max = sycl::max(eigen_local_max, sycl::fabs(eigen_local[(Xmax * Ymax * Zmax) * n + id_local_1])); /* local lax-friedrichs*/ \
 			}                                                                                                                           \
 		}                                                                                                                               \
 		artificial_viscosity = Roe_type * eigen_value + LLF_type * eigen_local_max + GLF_type * eigen_block[n];                         \
@@ -48,8 +48,8 @@
 			ff[m] = _DF(0.0);                                                                                                           \
 			for (int n1 = 0; n1 < Emax; n1++)                                                                                           \
 			{                                                                                                                           \
-				uf[m] = uf[m] + UI[Emax * id_local_2 + n1] * eigen_lr[n1];                                                              \
-				ff[m] = ff[m] + Fl[Emax * id_local_2 + n1] * eigen_lr[n1];                                                              \
+				uf[m] = uf[m] + UI[(Xmax * Ymax * Zmax) * n1 + id_local_2] * eigen_lr[n1];                                                              \
+				ff[m] = ff[m] + Fl[(Xmax * Ymax * Zmax) * n1 + id_local_2] * eigen_lr[n1];                                                              \
 			} /* for local speed*/                                                                                                      \
 			pp[m] = _DF(0.5) * (ff[m] + artificial_viscosity * uf[m]);                                                                  \
 			mm[m] = _DF(0.5) * (ff[m] - artificial_viscosity * uf[m]);                                                                  \
@@ -70,7 +70,7 @@
 		{                                                                                                                               \
 			fluxl += _p[n1][n];                                                                                                         \
 		}                                                                                                                               \
-		Fwall[Emax * id_l + n] = fluxl;                                                                                                 \
+		Fwall[(Xmax * Ymax * Zmax) * n + id_l] = fluxl;                                                                                                 \
 	}
 
 // WENO 5 //used by: MARCO_FLUXWALL_WENO5(i + m, j, k, i + m, j, k);
@@ -83,7 +83,7 @@
 		for (int m = -stencil_P; m < stencil_size - stencil_P; m++)                                                                     \
 		{ /*int _i_1 = i + m, _j_1 = j, _k_1 = k; Xmax * Ymax * k + Xmax * j + i + m*/                                                  \
 			int id_local_1 = Xmax * Ymax * (_k_1) + Xmax * (_j_1) + (_i_1);                                                             \
-			eigen_local_max = sycl::max(eigen_local_max, sycl::fabs(eigen_local[Emax * id_local_1 + n])); /* local lax-friedrichs*/     \
+			eigen_local_max = sycl::max(eigen_local_max, sycl::fabs(eigen_local[(Xmax * Ymax * Zmax) * n + id_local_1])); /* local lax-friedrichs*/     \
 		}                                                                                                                               \
 		artificial_viscosity = Roe_type * eigen_value + LLF_type * eigen_local_max + GLF_type * eigen_block[n];                         \
 		for (int m = -3; m <= 4; m++)                                                                                                   \
@@ -94,8 +94,8 @@
 			ff[m + 3] = _DF(0.0);                                                                                                       \
 			for (int n1 = 0; n1 < Emax; n1++)                                                                                           \
 			{                                                                                                                           \
-				uf[m + 3] = uf[m + 3] + UI[Emax * id_local + n1] * eigen_lr[n1]; /* eigen_l actually */                                 \
-				ff[m + 3] = ff[m + 3] + Fl[Emax * id_local + n1] * eigen_lr[n1];                                                        \
+				uf[m + 3] = uf[m + 3] + UI[(Xmax * Ymax * Zmax) * n1 + id_local] * eigen_lr[n1]; /* eigen_l actually */                                 \
+				ff[m + 3] = ff[m + 3] + Fl[(Xmax * Ymax * Zmax) * n1 + id_local] * eigen_lr[n1];                                                        \
 			} /*  for local speed*/                                                                                                     \
 			pp[m + 3] = _DF(0.5) * (ff[m + 3] + artificial_viscosity * uf[m + 3]);                                                      \
 			mm[m + 3] = _DF(0.5) * (ff[m + 3] - artificial_viscosity * uf[m + 3]);                                                      \
@@ -118,5 +118,5 @@
 		{                                                                                                                               \
 			fluxl += _p[n1][n];                                                                                                         \
 		}                                                                                                                               \
-		Fwall[Emax * id_l + n] = fluxl;                                                                                                 \
+		Fwall[(Xmax * Ymax * Zmax) * n + id_l] = fluxl;                                                                                                 \
 	}

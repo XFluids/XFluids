@@ -48,7 +48,7 @@ struct OutString
 class OutVar
 {
 	real_t *var;
-	size_t num, num_id;
+	long num, num_id;
 	bool axis[3], outdir;
 
 public:
@@ -63,7 +63,7 @@ public:
 		outdir = axis[0] || axis[1] || axis[2];
 	};
 
-	OutVar(std::string Name, real_t *ptr, const int NUM = 1, const int ID = 0)
+	OutVar(std::string Name, real_t *ptr, const long NUM = 1, const long ID = 0)
 	{
 		name = Name;
 		var = ptr, num = NUM, num_id = ID;
@@ -82,7 +82,7 @@ public:
 				for (size_t j = os.minY; j < os.maxY; j++)
 					for (size_t i = os.minX; i < os.maxX; i++)
 					{
-						size_t id = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i;
+						long id = XFLUIDS_MESH_ID(bl.Xmax, bl.Ymax, i, j, k);
 						T temp = static_cast<T>(var[num * id + num_id]);
 						out.write((char *)&temp, sizeof(T));
 					}
@@ -111,14 +111,14 @@ public:
 			{
 				for (size_t i = os.minX; i < os.maxX; i++)
 				{
-					size_t id = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i;
+					long id = XFLUIDS_MESH_ID(bl.Xmax, bl.Ymax, i, j, k);
 					out << (var[num * id + num_id]) << " ";
 				}
 				out << "\n";
 			}
 	};
 
-	void plt_ascii_point(std::fstream &out, const size_t id)
+	void plt_ascii_point(std::fstream &out, const long id)
 	{
 		out << (var[num * id + num_id]) << " ";
 	};

@@ -11,10 +11,14 @@ extern void Updaterhoyi(int i, int j, int k, MeshSize bl, real_t *UI, real_t *rh
 	if (k >= bl.Zmax)
 		return;
 
-	int id = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i;
-	real_t *U = &(UI[Emax * id]), *yi = &(_y[NUM_SPECIES * id]);
+	const long id = XFLUIDS_MESH_ID(bl.Xmax, bl.Ymax, i, j, k);
+	real_t U[Emax], *yi = &(_y[NUM_SPECIES * id]);
+	for (int n = 0; n < Emax; n++)
+		U[n] = UI[bl.XYZmaxBlock * n + id];
 
 	Getrhoyi(U, rho[id], yi);
+	for (int n = 0; n < Emax; n++)
+		UI[bl.XYZmaxBlock * n + id] = U[n];
 }
 
 extern SYCL_KERNEL void UpdateFuidStatesKernel(int i, int j, int k, MeshSize bl, Thermal thermal, real_t *UI, real_t *FluxF, real_t *FluxG, real_t *FluxH,
@@ -29,17 +33,21 @@ extern SYCL_KERNEL void UpdateFuidStatesKernel(int i, int j, int k, MeshSize bl,
 	if (k >= Zmax)
 		return;
 
-	int id = Xmax * Ymax * k + Xmax * j + i;
-	real_t *U = &(UI[Emax * id]), *yi = &(_y[NUM_SPECIES * id]);
+	const long id = XFLUIDS_MESH_ID(Xmax, Ymax, i, j, k);
+	real_t U[Emax], Fx[Emax], Fy[Emax], Fz[Emax], *yi = &(_y[NUM_SPECIES * id]);
+	for (int n = 0; n < Emax; n++)
+		U[n] = UI[bl.XYZmaxBlock * n + id];
 
 	// Getrhoyi(U, rho[id], yi);
 	GetStates(U, rho[id], u[id], v[id], w[id], p[id], H[id], c[id], gamma[id], T[id], e[id], Cp[id], Ri[id], thermal, yi);
 
-	real_t *Fx = &(FluxF[Emax * id]);
-	real_t *Fy = &(FluxG[Emax * id]);
-	real_t *Fz = &(FluxH[Emax * id]);
-
 	GetPhysFlux(U, yi, Fx, Fy, Fz, rho[id], u[id], v[id], w[id], p[id], H[id], c[id]);
+	for (int n = 0; n < Emax; n++)
+	{
+		FluxF[bl.XYZmaxBlock * n + id] = Fx[n];
+		FluxG[bl.XYZmaxBlock * n + id] = Fy[n];
+		FluxH[bl.XYZmaxBlock * n + id] = Fz[n];
+	}
 
 	// // real_t de_fx[Emax], de_fy[Emax], de_fz[Emax];
 	// // get_Array(FluxF, de_fx, Emax, id);
@@ -63,29 +71,29 @@ void UpdateFuidStatesKernelVendorWrapper(MeshSize bl, Thermal thermal, real_t *U
 
 extern void UpdateURK3rdKernel(int i, int j, int k, MeshSize bl, real_t *U, real_t *U1, real_t *LU, real_t const dt, int flag)
 {
-	MARCO_DOMAIN();
 	if (i >= bl.Xmax)
 		return;
 	if (j >= bl.Ymax)
 		return;
 	if (k >= bl.Zmax)
 		return;
-	int id = Xmax * Ymax * k + Xmax * j + i;
+
+	const long id = XFLUIDS_MESH_ID(bl.Xmax, bl.Ymax, i, j, k);
 
 	// real_t de_U[Emax], de_U1[Emax], de_LU[Emax];
 	switch (flag)
 	{
 	case 1:
 		for (int n = 0; n < Emax; n++)
-			U1[Emax * id + n] = U[Emax * id + n] + dt * LU[Emax * id + n];
+			U1[bl.XYZmaxBlock * n + id] = U[bl.XYZmaxBlock * n + id] + dt * LU[bl.XYZmaxBlock * n + id];
 		break;
 	case 2:
 		for (int n = 0; n < Emax; n++)
-			U1[Emax * id + n] = _DF(0.75) * U[Emax * id + n] + _DF(0.25) * U1[Emax * id + n] + _DF(0.25) * dt * LU[Emax * id + n];
+			U1[bl.XYZmaxBlock * n + id] = _DF(0.75) * U[bl.XYZmaxBlock * n + id] + _DF(0.25) * U1[bl.XYZmaxBlock * n + id] + _DF(0.25) * dt * LU[bl.XYZmaxBlock * n + id];
 		break;
 	case 3:
 		for (int n = 0; n < Emax; n++)
-			U[Emax * id + n] = (U[Emax * id + n] + _DF(2.0) * U1[Emax * id + n] + _DF(2.0) * dt * LU[Emax * id + n]) * _OT;
+			U[bl.XYZmaxBlock * n + id] = (U[bl.XYZmaxBlock * n + id] + _DF(2.0) * U1[bl.XYZmaxBlock * n + id] + _DF(2.0) * dt * LU[bl.XYZmaxBlock * n + id]) * _OT;
 		break;
 	}
 	// get_Array(U, de_U, Emax, id);

@@ -26,19 +26,19 @@ std::pair<bool, std::vector<float>> UpdateFluidStateFlux(sycl::queue &q, Setup S
 	std::vector<float> timer_UD;
 	float runtime_emyi = 0.0f, runtime_empv = 0.0f;
 	float runtime_rhoyi = 0.0f, runtime_states = 0.0f;
-	std::chrono::high_resolution_clock::time_point runtime_ud_start;
+	xfluids_time_point runtime_ud_start;
 
 	auto global_ndrange = sycl::range<3>(bl.Xmax, bl.Ymax, bl.Zmax);
 	auto local_ndrange = sycl::range<3>(bl.dim_block_x, bl.dim_block_y, bl.dim_block_z); // size of workgroup
 
-	// // update rho and yi
+	// update rho and yi
 	Assign temury(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "Updaterhoyi");
-	runtime_ud_start = std::chrono::high_resolution_clock::now();
+	runtime_ud_start = XFluidsTimerNow();
 	q.submit([&](sycl::handler &h) {																						//
-		 h.parallel_for(sycl::nd_range<3>(temury.global_nd(global_ndrange), temury.local_nd), [=](sycl::nd_item<3> index) { //
-			 int i = index.get_global_id(0);
+		 h.parallel_for(sycl::nd_range<3>(temury.global_nd_reverse_xyz(global_ndrange), temury.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+			 int i = index.get_global_id(2);
 			 int j = index.get_global_id(1);
-			 int k = index.get_global_id(2);
+			 int k = index.get_global_id(0);
 			 Updaterhoyi(i, j, k, ms, UI, rho, fdata.y);
 		 });
 	 })
@@ -59,12 +59,12 @@ std::pair<bool, std::vector<float>> UpdateFluidStateFlux(sycl::queue &q, Setup S
 
 	// // update estimate negative or nan rho, yi
 	Assign temey(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "EstimateYiKernel");
-	runtime_ud_start = std::chrono::high_resolution_clock::now();
+	runtime_ud_start = XFluidsTimerNow();
 	q.submit([&](sycl::handler &h) {																					  //
-		 h.parallel_for(sycl::nd_range<3>(temey.global_nd(global_ndrange), temey.local_nd), [=](sycl::nd_item<3> index) { //
-			 int i = index.get_global_id(0) + ms.Bwidth_X;
+		 h.parallel_for(sycl::nd_range<3>(temey.global_nd_reverse_xyz(global_ndrange), temey.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+			 int i = index.get_global_id(2) + ms.Bwidth_X;
 			 int j = index.get_global_id(1) + ms.Bwidth_Y;
-			 int k = index.get_global_id(2) + ms.Bwidth_Z;
+			 int k = index.get_global_id(0) + ms.Bwidth_Z;
 			 EstimateYiKernel(i, j, k, bl, error_posyi, error_org, error_nan, UI, rho, fdata.y);
 		 });
 	 })
@@ -105,7 +105,7 @@ std::pair<bool, std::vector<float>> UpdateFluidStateFlux(sycl::queue &q, Setup S
 
 	// sycl::stream stream_ct1(64 * 1024, 80, h);// for output error: sycl::stream decline running
 	Assign temud(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "UpdateFuidStatesKernel");
-	runtime_ud_start = std::chrono::high_resolution_clock::now();
+	runtime_ud_start = XFluidsTimerNow();
 #if __VENDOR_SUBMIT__
 	CheckGPUErrors(vendorSetDevice(Ss.DeviceSelect[2]));
 	static bool dummy = (GetKernelAttributes((const void *)UpdateFuidStatesKernelVendorWrapper, "UpdateFuidStatesKernelVendorWrapper"), true); // call only once
@@ -113,10 +113,10 @@ std::pair<bool, std::vector<float>> UpdateFluidStateFlux(sycl::queue &q, Setup S
 	CheckGPUErrors(vendorDeviceSynchronize());
 #else
 	q.submit([&](sycl::handler &h) {																					  //
-		 h.parallel_for(sycl::nd_range<3>(temud.global_nd(global_ndrange), temud.local_nd), [=](sycl::nd_item<3> index) { //
-			 int i = index.get_global_id(0);
+		 h.parallel_for(sycl::nd_range<3>(temud.global_nd_reverse_xyz(global_ndrange), temud.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+			 int i = index.get_global_id(2);
 			 int j = index.get_global_id(1);
-			 int k = index.get_global_id(2);
+			 int k = index.get_global_id(0);
 			 UpdateFuidStatesKernel(i, j, k, ms, thermal, UI, FluxF, FluxG, FluxH, rho, p, u, v, w, c, g, e, H, T, fdata.y, Ri, Cp);
 		 });
 	 }) //, stream_ct1
@@ -136,12 +136,12 @@ std::pair<bool, std::vector<float>> UpdateFluidStateFlux(sycl::queue &q, Setup S
 		error_pos[n] = 0;
 
 	Assign temep(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "EstimatePrimitiveVarKernel");
-	runtime_ud_start = std::chrono::high_resolution_clock::now();
+	runtime_ud_start = XFluidsTimerNow();
 	q.submit([&](sycl::handler &h) {																										  //
-		 h.parallel_for(sycl::nd_range<3>(temep.global_nd(ms.X_inner, ms.Y_inner, ms.Z_inner), temep.local_nd), [=](sycl::nd_item<3> index) { //
-			 int i = index.get_global_id(0) + ms.Bwidth_X;
+		 h.parallel_for(sycl::nd_range<3>(temep.global_nd_reverse_xyz(ms.X_inner, ms.Y_inner, ms.Z_inner), temep.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+			 int i = index.get_global_id(2) + ms.Bwidth_X;
 			 int j = index.get_global_id(1) + ms.Bwidth_Y;
-			 int k = index.get_global_id(2) + ms.Bwidth_Z;
+			 int k = index.get_global_id(0) + ms.Bwidth_Z;
 			 EstimatePrimitiveVarKernel(i, j, k, bl, thermal, error_pos, error_nga, error_yi,
 										UI, rho, u, v, w, p, T, fdata.y, H, fdata.e, fdata.gamma, c);
 		 });
@@ -196,12 +196,12 @@ void UpdateURK3rd(sycl::queue &q, Block bl, real_t *U, real_t *U1, real_t *LU, r
 	auto global_ndrange = sycl::range<3>(bl.X_inner, bl.Y_inner, bl.Z_inner);
 
 	Assign temud(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "UpdateURK3rdKernel");
-	std::chrono::high_resolution_clock::time_point runtime_ud_start = std::chrono::high_resolution_clock::now();
+	xfluids_time_point runtime_ud_start = XFluidsTimerNow();
 	q.submit([&](sycl::handler &h) {																					  //
-		 h.parallel_for(sycl::nd_range<3>(temud.global_nd(global_ndrange), temud.local_nd), [=](sycl::nd_item<3> index) { //
-			 int i = index.get_global_id(0) + ms.Bwidth_X;
+		 h.parallel_for(sycl::nd_range<3>(temud.global_nd_reverse_xyz(global_ndrange), temud.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+			 int i = index.get_global_id(2) + ms.Bwidth_X;
 			 int j = index.get_global_id(1) + ms.Bwidth_Y;
-			 int k = index.get_global_id(2) + ms.Bwidth_Z;
+			 int k = index.get_global_id(0) + ms.Bwidth_Z;
 			 UpdateURK3rdKernel(i, j, k, ms, U, U1, LU, dt, flag);
 		 });
 	 })

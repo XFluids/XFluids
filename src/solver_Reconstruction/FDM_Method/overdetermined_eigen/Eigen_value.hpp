@@ -12,7 +12,8 @@ extern void GetLocalEigen(int i, int j, int k, Block bl, real_t AA, real_t BB, r
 	if (k >= Zmax)
 		return;
 
-	int id = Xmax * Ymax * k + Xmax * j + i;
+	const long id = XFLUIDS_MESH_ID(Xmax, Ymax, i, j, k);
+	const long XYZmaxBlock = bl.XYZmaxBlock;
 
 	real_t uu = AA * u[id] + BB * v[id] + CC * w[id];
 	real_t uuPc = uu + c[id];
@@ -20,9 +21,9 @@ extern void GetLocalEigen(int i, int j, int k, Block bl, real_t AA, real_t BB, r
 
 	// local eigen values
 	for (size_t ii = 1; ii < Emax; ii++)
-		eigen_local[Emax * id + ii] = uu;
-	eigen_local[Emax * id + 0] = uuMc;
-	eigen_local[Emax * id + 2] = uuPc;
+		eigen_local[XYZmaxBlock * ii + id] = uu;
+	eigen_local[XYZmaxBlock * 0 + id] = uuMc;
+	eigen_local[XYZmaxBlock * 2 + id] = uuPc;
 
 	// real_t de_fw[Emax];
 	// get_Array(eigen_local, de_fw, Emax, id);

@@ -5,9 +5,67 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <cerrno>
+#include <cstring>
+#include <string>
+#include <sys/stat.h>
+#include <sys/types.h>
 
 #include "timer/timer.h"
 #include "global_class.h"
+
+namespace {
+
+bool EnsureDirectoryExists(const std::string &path, std::string &error_message)
+{
+	if (path.empty())
+	{
+		error_message = "empty path";
+		return false;
+	}
+
+	struct stat st;
+	if (stat(path.c_str(), &st) == 0)
+	{
+		if (S_ISDIR(st.st_mode))
+			return true;
+		error_message = "path exists but is not a directory";
+		return false;
+	}
+
+	if (errno != ENOENT)
+	{
+		error_message = std::strerror(errno);
+		return false;
+	}
+
+	const std::size_t slash = path.find_last_of('/');
+	if (slash != std::string::npos)
+	{
+		const std::string parent = (slash == 0) ? std::string("/") : path.substr(0, slash);
+		if (!parent.empty() && parent != path && !EnsureDirectoryExists(parent, error_message))
+			return false;
+	}
+
+	if (mkdir(path.c_str(), 0755) == 0)
+		return true;
+
+	if (errno == EEXIST && stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+		return true;
+
+	error_message = std::strerror(errno);
+	return false;
+}
+
+} // namespace
+
+#ifndef ADAPTIVE_RANGE_IO
+#define ADAPTIVE_RANGE_IO 0
+#endif
+
+#ifndef FLOW_FIELD_OUTPUT
+#define FLOW_FIELD_OUTPUT 1
+#endif
 
 XFLUIDS::XFLUIDS(Setup &setup) : Ss(setup), dt(_DF(0.0)), Iteration(0), rank(0), nranks(1), physicalTime(0.0)
 {
@@ -15,6 +73,37 @@ XFLUIDS::XFLUIDS(Setup &setup) : Ss(setup), dt(_DF(0.0)), Iteration(0), rank(0),
 	rank = Ss.mpiTrans->myRank;
 	nranks = Ss.mpiTrans->nProcs;
 #endif // end USE_MPI
+
+	if (0 == rank)
+	{
+		std::string mkdir_error;
+		if (!EnsureDirectoryExists(OutputDir, mkdir_error))
+		{
+			std::cerr << "Error: failed to create OutputDir \"" << OutputDir << "\": "
+					  << mkdir_error << std::endl;
+			exit(EXIT_FAILURE);
+		}
+	}
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	mpi_time_getdt_sync_wait = 0.0f, mpi_time_getdt_allreduce = 0.0f;
+	mpi_time_bc_sendrecv = 0.0f, mpi_time_bc_pre_sendrecv_sync_wait = 0.0f;
+	mpi_time_bc_pair_phase_sync_wait = 0.0f, mpi_time_bc_post_sendrecv_sync_wait = 0.0f;
+	mpi_time_computelu_sync_wait = 0.0f, mpi_time_computelu_allreduce = 0.0f;
+	mpi_time_updatestates_bocast_reduce = 0.0f;
+	mpi_time_fluid_misc_reduce = 0.0f, mpi_time_fluid_misc_sync = 0.0f;
+	mpi_time_end_summary_collective = 0.0f, mpi_time_end_summary_sync = 0.0f;
+	mpi_sendrecv_bytes = 0.0;
+	mpi_sendrecv_calls = 0.0;
+#endif
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	double mpi_sync_start = MPI_Wtime();
+#endif
+#ifdef USE_MPI
+	Ss.mpiTrans->communicator->synchronize();
+#endif // end USE_MPI
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	mpi_time_end_summary_sync += static_cast<float>(MPI_Wtime() - mpi_sync_start);
+#endif
 
 	outputPrefix = "-" + std::string(SelectDv) + "-" + std::string(INI_SAMPLE);
 	if (Ss.BlSz.DimZ)
@@ -24,8 +113,30 @@ XFLUIDS::XFLUIDS(Setup &setup) : Ss(setup), dt(_DF(0.0)), Iteration(0), rank(0),
 	if (Ss.BlSz.DimX)
 		outputPrefix = "X" + outputPrefix;
 
-	MPI_trans_time = 0.0, MPI_BCs_time = 0.0, duration = 0.0f, duration_backup = 0.0f;
-	for (int n = 0; n < NumFluid; n++)
+	duration = 0.0f, duration_backup = 0.0f;
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	MPI_trans_time = 0.0, MPI_trans_sync_wait_time = 0.0, MPI_BCs_time = 0.0;
+#endif
+	runtime_boundary = 0.0f, runtime_updatestates = 0.0f, runtime_getdt = 0.0f;
+	runtime_computelu = 0.0f, runtime_updateu = 0.0f, runtime_estimatenan = 0.0f, runtime_rea = 0.0f;
+	runtime_output_files = 0.0f;
+	runtime_pure_bc = 0.0f, runtime_pure_updatestates = 0.0f, runtime_pure_computelu = 0.0f;
+	runtime_pure_updateu = 0.0f, runtime_pure_getdt = 0.0f, runtime_pure_rea = 0.0f;
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	mpi_time_getdt_sync_wait = 0.0f, mpi_time_getdt_allreduce = 0.0f;
+	mpi_time_bc_sendrecv = 0.0f, mpi_time_bc_pre_sendrecv_sync_wait = 0.0f;
+	mpi_time_bc_pair_phase_sync_wait = 0.0f, mpi_time_bc_post_sendrecv_sync_wait = 0.0f;
+	mpi_time_computelu_sync_wait = 0.0f, mpi_time_computelu_allreduce = 0.0f;
+	mpi_time_updatestates_bocast_reduce = 0.0f;
+	mpi_time_fluid_misc_reduce = 0.0f, mpi_time_fluid_misc_sync = 0.0f;
+	mpi_time_end_summary_collective = 0.0f, mpi_time_end_summary_sync = 0.0f;
+	mpi_sendrecv_bytes = 0.0;
+	mpi_sendrecv_calls = 0.0;
+#endif
+
+    timer_start = XFluidsTimerNow();
+
+    for (int n = 0; n < NumFluid; n++)
 	{
 		fluids[n] = new Fluid(setup);
 		// if (1 < NumFluid)
@@ -102,17 +213,66 @@ XFLUIDS::~XFLUIDS()
 		fluids[n]->~Fluid();
 }
 
+void XFLUIDS::ResetRuntimeTimers()
+{
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	MPI_trans_time = 0.0f;
+	MPI_trans_sync_wait_time = 0.0f;
+	MPI_BCs_time = 0.0f;
+#endif
+	duration = 0.0f;
+	duration_backup = 0.0f;
+	runtime_boundary = 0.0f;
+	runtime_updatestates = 0.0f;
+	runtime_getdt = 0.0f;
+	runtime_computelu = 0.0f;
+	runtime_updateu = 0.0f;
+	runtime_estimatenan = 0.0f;
+	runtime_rea = 0.0f;
+	runtime_output_files = 0.0f;
+	runtime_pure_bc = 0.0f;
+	runtime_pure_updatestates = 0.0f;
+	runtime_pure_computelu = 0.0f;
+	runtime_pure_updateu = 0.0f;
+	runtime_pure_getdt = 0.0f;
+	runtime_pure_rea = 0.0f;
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	mpi_time_getdt_sync_wait = 0.0f;
+	mpi_time_getdt_allreduce = 0.0f;
+	mpi_time_bc_sendrecv = 0.0f;
+	mpi_time_bc_pre_sendrecv_sync_wait = 0.0f;
+	mpi_time_bc_pair_phase_sync_wait = 0.0f;
+	mpi_time_bc_post_sendrecv_sync_wait = 0.0f;
+	mpi_time_computelu_sync_wait = 0.0f;
+	mpi_time_computelu_allreduce = 0.0f;
+	mpi_time_updatestates_bocast_reduce = 0.0f;
+	mpi_time_fluid_misc_reduce = 0.0f;
+	mpi_time_fluid_misc_sync = 0.0f;
+	mpi_time_end_summary_collective = 0.0f;
+	mpi_time_end_summary_sync = 0.0f;
+	mpi_sendrecv_bytes = 0.0;
+	mpi_sendrecv_calls = 0.0;
+#endif
+	for (size_t n = 0; n < NumFluid; n++)
+		fluids[n]->ResetRuntimeTimers();
+	for (size_t i = 0; i < LU_rt.size(); i++)
+		LU_rt[i] = 0.0f;
+	for (size_t i = 0; i < UD_rt.size(); i++)
+		UD_rt[i] = 0.0f;
+	timer_start = XFluidsTimerNow();
+}
+
 void XFLUIDS::Evolution(sycl::queue &q)
 {
+	ResetRuntimeTimers();
 	int OutNum = 1, TimeLoop = 0, error_out = 0, RcalOut = 0;
 	bool TimeLoopOut = false, Stepstop = false, timer_create = true;
-	// timer beginning point definition
-	std::chrono::high_resolution_clock::time_point start_time;
 
-	bool reAdv = false;
-	std::vector<size_t> adv_size{0};
 	Setup::adv_nd[0].resize(1), Setup::sbm_id = 0;
 	// Setup::adv_nd.resize(2);
+#if ADAPTIVE_RANGE_IO
+	bool reAdv = false;
+	std::vector<size_t> adv_size{0};
 	std::string adv_name = OutputDir + "/" + outputPrefix;
 	if (PositivityPreserving)
 		adv_name += "-pp(on)";
@@ -163,6 +323,7 @@ void XFLUIDS::Evolution(sycl::queue &q)
 		Ss.mpiTrans->communicator->bcast(reinterpret_cast<char *>(Setup::adv_nd[ii].data()), Setup::adv_nd[ii].size() * sizeof(Assign), mpiUtils::MpiComm::CHAR, 0);
 	}
 #endif
+#endif
 
 	while (TimeLoop < Ss.OutTimeStamps.size())
 	{
@@ -171,16 +332,31 @@ void XFLUIDS::Evolution(sycl::queue &q)
 		OutAtThis = Ss.OutTimeStamps[std::max(0, TimeLoop - 1)];
 		while (physicalTime < target_t)
 		{
+			auto runtime_file_start = XFluidsTimerNow();
+#if CHECKPOINT_RESTART
 			CopyToUbak(q);
+			if (!timer_create)
+				runtime_output_files += OutThisTime(runtime_file_start);
+#endif
 			if ((((Iteration % OutInterval == 0) || TimeLoopOut) && OutNum <= nOutput))
 			{
 				OutNum++;
 				TimeLoopOut = false;
 				// if (Iteration > 0)	// solution checkingpoint file output
+				runtime_file_start = XFluidsTimerNow();
 				Output(q, OutAtThis.Reinitialize(physicalTime, std::to_string(Iteration)));
+				if (!timer_create)
+					runtime_output_files += OutThisTime(runtime_file_start);
 			}
 			if ((RcalOut % RcalInterval == 0) && Iteration > Setup::adv_nd.size())
+			{
+#if CHECKPOINT_RESTART
+				runtime_file_start = XFluidsTimerNow();
 				Output_Ubak(rank, Iteration, physicalTime, duration);
+				if (!timer_create)
+					runtime_output_files += OutThisTime(runtime_file_start);
+#endif
+			}
 			RcalOut++;
 			Iteration++;
 
@@ -189,7 +365,7 @@ void XFLUIDS::Evolution(sycl::queue &q)
 				timer_create = false;
 				if (0 == rank)
 					std::cout << "Timer beginning at this point.\n";
-				start_time = std::chrono::high_resolution_clock::now();
+				timer_start = XFluidsTimerNow();
 			}
 
 			{ // // get minmum dt, if MPI used, get the minimum of all ranks
@@ -223,64 +399,78 @@ void XFLUIDS::Evolution(sycl::queue &q)
 					if (0 == rank)
 						std::cout << "<<<<<<<<<<<<<< Reaction step has been done" << std::endl;
 				}
-			}
+				}
 
-			{ // adaptive range assignmet step
-				for (size_t ii = 0; ii < Setup::adv_nd[0].size(); ii++)
-				{
-					if (!Setup::adv_id && Setup::adv_push)
+				{ // adaptive range assignmet step
+#if ADAPTIVE_RANGE_IO
+					auto runtime_file_start = XFluidsTimerNow();
+#endif
+					for (size_t ii = 0; ii < Setup::adv_nd[0].size(); ii++)
 					{
-						if (0 == rank)
+						if (!Setup::adv_id && Setup::adv_push)
 						{
+#if ADAPTIVE_RANGE_IO
+							if (0 == rank)
+							{
+								std::ofstream advcsv(adv_name + ".csv", std::ios::out | std::ios::app);
+								advcsv << ", ";
+								for (size_t ii = 0; ii < Setup::adv_nd[Ss.adv_id].size() - 1; ii++)
+									advcsv << std::string(Setup::adv_nd[Ss.adv_id][ii].tag) << ", ";
+								advcsv << std::string(Setup::adv_nd[Ss.adv_id].back().tag) << std::endl;
+							}
+#endif
+							break;
+						}
+						if (Setup::adv_nd[0][ii].time > Setup::adv_nd[Ss.adv_id][ii].time)
+							Setup::adv_nd[0][ii] = Setup::adv_nd[Ss.adv_id][ii];
+					}
+#if ADAPTIVE_RANGE_IO
+					if (0 == rank)
+					{
+						if ((!reAdv && Setup::adv_nd.size() == Iteration - 1) || Setup::adv_push || (1 == Iteration))
+						{
+							std::cout << "<<<<<<<<<<<<<< Adaptive Range Assignment(time: s): " << std::endl;
+							for (size_t ii = 0; ii < Setup::adv_nd[Ss.adv_id].size(); ii++)
+								std::cout << "    " << std::setw(30) << std::string(Setup::adv_nd[Ss.adv_id][ii].tag) << " submission, "
+										  << Setup::adv_nd[Ss.adv_id][ii].local_nd[0] << ", "
+										  << Setup::adv_nd[Ss.adv_id][ii].local_nd[1] << ", "
+										  << Setup::adv_nd[Ss.adv_id][ii].local_nd[2] << ", "
+										  << std::fixed << std::setprecision(10) << Setup::adv_nd[Ss.adv_id][ii].time
+										  << std::defaultfloat << std::endl;
 							std::ofstream advcsv(adv_name + ".csv", std::ios::out | std::ios::app);
-							advcsv << ", ";
-							for (size_t ii = 0; ii < Setup::adv_nd[Ss.adv_id].size() - 1; ii++)
-								advcsv << std::string(Setup::adv_nd[Ss.adv_id][ii].tag) << ", ";
-							advcsv << std::string(Setup::adv_nd[Ss.adv_id].back().tag) << std::endl;
+							if (Setup::adv_push && advcsv.is_open())
+							{
+								advcsv << "(" << Setup::adv_nd[Ss.adv_id][0].local_nd[0] << " " << Setup::adv_nd[Ss.adv_id][0].local_nd[1] << " "
+									   << Setup::adv_nd[Ss.adv_id][0].local_nd[2] << "), " << std::fixed << std::setprecision(10);
+								for (size_t ii = 0; ii < Setup::adv_nd[Ss.adv_id].size() - 1; ii++)
+									advcsv << Setup::adv_nd[Ss.adv_id][ii].time << ", ";
+								advcsv << Setup::adv_nd[Ss.adv_id].back().time << std::defaultfloat << std::endl;
+							}
+							advcsv.close();
 						}
-						break;
 					}
-					if (Setup::adv_nd[0][ii].time > Setup::adv_nd[Ss.adv_id][ii].time)
-						Setup::adv_nd[0][ii] = Setup::adv_nd[Ss.adv_id][ii];
-				}
-				if (0 == rank)
-					if ((!reAdv && Setup::adv_nd.size() == Iteration - 1) || Setup::adv_push || (1 == Iteration))
+#endif
+					Setup::sbm_id = 0;
+					Setup::adv_id = (Iteration < Setup::adv_nd.size() && Setup::adv_push) ? Iteration : 0;
+#if ADAPTIVE_RANGE_IO
+					if (0 == rank && Setup::adv_nd.size() == Iteration && Setup::adv_push)
 					{
-						std::cout << "<<<<<<<<<<<<<< Adaptive Range Assignment(time: s): " << std::endl;
-						for (size_t ii = 0; ii < Setup::adv_nd[Ss.adv_id].size(); ii++)
-							std::cout << "    " << std::setw(30) << std::string(Setup::adv_nd[Ss.adv_id][ii].tag) << " submission, "
-									  << Setup::adv_nd[Ss.adv_id][ii].local_nd[0] << ", "
-									  << Setup::adv_nd[Ss.adv_id][ii].local_nd[1] << ", "
-									  << Setup::adv_nd[Ss.adv_id][ii].local_nd[2] << ", "
-									  << std::fixed << std::setprecision(10) << Setup::adv_nd[Ss.adv_id][ii].time
-									  << std::defaultfloat << std::endl;
-						std::ofstream advcsv(adv_name + ".csv", std::ios::out | std::ios::app);
-						if (Setup::adv_push && advcsv.is_open())
+						std::ofstream osData(adv_name, std::ios_base::out | std::ios_base::binary);
+						for (size_t ii = 0; ii < OutAdvRange_json; ii++)
 						{
-							advcsv << "(" << Setup::adv_nd[Ss.adv_id][0].local_nd[0] << " " << Setup::adv_nd[Ss.adv_id][0].local_nd[1] << " "
-								   << Setup::adv_nd[Ss.adv_id][0].local_nd[2] << "), " << std::fixed << std::setprecision(10);
-							for (size_t ii = 0; ii < Setup::adv_nd[Ss.adv_id].size() - 1; ii++)
-								advcsv << Setup::adv_nd[Ss.adv_id][ii].time << ", ";
-							advcsv << Setup::adv_nd[Ss.adv_id].back().time << std::defaultfloat << std::endl;
+							size_t ts_size = (Setup::adv_nd[ii].size() - 1) * sizeof(Assign);
+							osData.write(reinterpret_cast<char *>(&ts_size), sizeof(size_t));
+							osData.write(reinterpret_cast<char *>(&Setup::adv_nd[ii][1]), ts_size);
 						}
-						advcsv.close();
+						osData.close();
+						Setup::adv_nd[0].erase(Setup::adv_nd[0].begin());
 					}
-				Setup::sbm_id = 0;
-				Setup::adv_id = (Iteration < Setup::adv_nd.size() && Setup::adv_push) ? Iteration : 0;
-				if (0 == rank && Setup::adv_nd.size() == Iteration && Setup::adv_push)
-				{
-					std::ofstream osData(adv_name, std::ios_base::out | std::ios_base::binary);
-					for (size_t ii = 0; ii < OutAdvRange_json; ii++)
-					{
-						size_t ts_size = (Setup::adv_nd[ii].size() - 1) * sizeof(Assign);
-						osData.write(reinterpret_cast<char *>(&ts_size), sizeof(size_t));
-						osData.write(reinterpret_cast<char *>(&Setup::adv_nd[ii][1]), ts_size);
-					}
-					osData.close();
-					Setup::adv_nd[0].erase(Setup::adv_nd[0].begin());
+#endif
+					Setup::adv_push = Setup::adv_id;
+#if ADAPTIVE_RANGE_IO
+					runtime_output_files += OutThisTime(runtime_file_start);
+#endif
 				}
-				Setup::adv_push = Setup::adv_id;
-			}
 
 			// // if stop based error captured
 			if (error_out)
@@ -302,28 +492,58 @@ flag_end:
 		UpdateStates(q, 0, physicalTime, Iteration, "_End");
 	}
 flag_ernd:
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	double mpi_sync_start = MPI_Wtime();
+#endif
 #ifdef USE_MPI
 	Ss.mpiTrans->communicator->synchronize();
 #endif
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	mpi_time_end_summary_sync += static_cast<float>(MPI_Wtime() - mpi_sync_start);
+#endif
 	// // The last step Output,
+	{
+		auto runtime_file_start = XFluidsTimerNow();
 	Output(q, Ss.OutTimeStamps.back().Reinitialize(physicalTime, std::to_string(Iteration)));
+		runtime_output_files += OutThisTime(runtime_file_start);
+	}
 	EndProcess();
 }
 
 void XFLUIDS::EndProcess()
 {
 #ifdef USE_MPI
+#if MPI_TIMING_DETAIL
 	for (size_t n = 0; n < NumFluid; n++)
 	{
 		MPI_trans_time += fluids[n]->MPI_trans_time;
 		MPI_BCs_time += fluids[n]->MPI_BCs_time;
 	}
-	float Ttemp, BCsTtemp, TransTtemp;
+#endif
+	float Ttemp;
+#if MPI_TIMING_DETAIL
+	double mpi_summary_sync_start = MPI_Wtime();
+#endif
 	Ss.mpiTrans->communicator->synchronize();
+#if MPI_TIMING_DETAIL
+	mpi_time_end_summary_sync += static_cast<float>(MPI_Wtime() - mpi_summary_sync_start);
+#endif
+
+#if MPI_TIMING_DETAIL
+    double mpi_summary_reduce_start = MPI_Wtime();
+#endif
 	Ss.mpiTrans->communicator->allReduce(&duration, &Ttemp, 1, mpiUtils::MpiComm::FLOAT, mpiUtils::MpiComm::SUM);
-	Ss.mpiTrans->communicator->allReduce(&MPI_BCs_time, &BCsTtemp, 1, mpiUtils::MpiComm::FLOAT, mpiUtils::MpiComm::SUM);
-	Ss.mpiTrans->communicator->allReduce(&MPI_trans_time, &TransTtemp, 1, mpiUtils::MpiComm::FLOAT, mpiUtils::MpiComm::SUM);
+#if MPI_TIMING_DETAIL
+	mpi_time_end_summary_collective += static_cast<float>(MPI_Wtime() - mpi_summary_reduce_start);
+#endif
+
+#if MPI_TIMING_DETAIL
+    mpi_summary_sync_start = MPI_Wtime();
+#endif
 	Ss.mpiTrans->communicator->synchronize();
+#if MPI_TIMING_DETAIL
+	mpi_time_end_summary_sync += static_cast<float>(MPI_Wtime() - mpi_summary_sync_start);
+#endif
 	duration = Ttemp;
 	if (rank == 0)
 	{
@@ -336,41 +556,244 @@ void XFLUIDS::EndProcess()
 		std::cout << "without AWARE_MPI ";
 #endif // end AWARE_MPI
 ///////////////////////////
+		std::cout << "Device Memory Usage(GB)   :  " << fluids[0]->MemMbSize / 1024.0 << std::endl;
+		std::cout << "MPI trans Memory Size(GB) :  " << fluids[0]->MPIMbSize / 1024.0 << std::endl;
+	}
 #else
 	std::cout << "<--------------------------------------------------->\n";
 #endif // end USE_MPI
-#ifdef USE_MPI
-		std::cout << "Device Memory Usage(GB)   :  " << fluids[0]->MemMbSize / 1024.0 << std::endl;
-		std::cout << "MPI trans Memory Size(GB) :  " << fluids[0]->MPIMbSize / 1024.0 << std::endl;
-		std::cout << "Fluids do BCs time(s)     :  " << std::setw(8) << std::setprecision(6) << BCsTtemp / float(nranks) << std::endl;
-		std::cout << "MPI buffers Trans time(s) :  " << std::setw(8) << std::setprecision(6) << TransTtemp / float(nranks) << std::endl;
-	}
-#endif
+
 	int error_times_patched = 0;
 	for (size_t n = 0; n < NumFluid; n++)
 		error_times_patched += fluids[n]->error_patched_times;
+
 #ifdef USE_MPI
 	int Etemp;
-	Ss.mpiTrans->communicator->synchronize();
+#if MPI_TIMING_DETAIL
+	double mpi_patched_reduce_start = MPI_Wtime();
+#endif
 	Ss.mpiTrans->communicator->allReduce(&error_times_patched, &Etemp, 1, mpiUtils::MpiComm::INT, mpiUtils::MpiComm::SUM);
-	Ss.mpiTrans->communicator->synchronize();
+#if MPI_TIMING_DETAIL
+	mpi_time_end_summary_collective += static_cast<float>(MPI_Wtime() - mpi_patched_reduce_start);
+#endif
 	error_times_patched = Etemp;
-	if (rank == 0)
 #endif
 	{
-		// std::cout << "Times of error patched: " << error_times_patched << std::endl;
-        float runtime_total = 0.f;
-		for (size_t i = 0; i < LU_rt.size(); i++)
-		{
-#if __SYNC_TIMER_
-			if (!(3 == i || 7 == i || 11 == i || 15 == i || 21 == i))
-				runtime_total += LU_rt[i];
+		// Compute local sums on each rank; pure_total + mpi_total is the rank runtime.
+		float runtime_compute = runtime_boundary + runtime_updatestates
+			                    + runtime_computelu + runtime_updateu
+			                    + runtime_getdt + runtime_estimatenan + runtime_rea;
+
+		float pure_total = runtime_pure_bc + runtime_pure_updatestates
+			               + runtime_pure_computelu + runtime_pure_updateu
+			               + runtime_pure_getdt + runtime_pure_rea;
+
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+        float mpi_total = mpi_time_bc_sendrecv
+			              + mpi_time_bc_pre_sendrecv_sync_wait
+			              + mpi_time_bc_pair_phase_sync_wait
+			              + mpi_time_bc_post_sendrecv_sync_wait
+			              + mpi_time_getdt_allreduce
+			              + mpi_time_computelu_allreduce
+			              + mpi_time_updatestates_bocast_reduce
+			              + mpi_time_fluid_misc_reduce;
 #else
-			if (3 == i || 7 == i || 11 == i || 15 == i || 16 == i || 17 == i || 21 == i || 22 == i)
-				runtime_total += LU_rt[i];
+        float mpi_total = 0.0f;
+#endif
+
+        float wall_time = OutThisTime(timer_start);
+
+#ifdef USE_MPI
+#if MPI_TIMING_DETAIL
+		double mpi_report_collective_start = 0.0;
+
+    #if MPI_FINAL_SENDRECV_SUMMARY
+			double local_sendrecv_time = static_cast<double>(mpi_time_bc_sendrecv);
+			double local_sendrecv_bytes = mpi_sendrecv_bytes;
+			double local_sendrecv_calls = mpi_sendrecv_calls;
+			std::vector<double> rank_sendrecv_time(nranks, 0.0);
+			std::vector<double> rank_sendrecv_bytes(nranks, 0.0);
+			std::vector<double> rank_sendrecv_calls(nranks, 0.0);
+			mpi_report_collective_start = MPI_Wtime();
+			Ss.mpiTrans->communicator->gather(&local_sendrecv_time, 1, mpiUtils::MpiComm::DOUBLE,
+			                                  rank_sendrecv_time.data(), 1, mpiUtils::MpiComm::DOUBLE, 0);
+			Ss.mpiTrans->communicator->gather(&local_sendrecv_bytes, 1, mpiUtils::MpiComm::DOUBLE,
+			                                  rank_sendrecv_bytes.data(), 1, mpiUtils::MpiComm::DOUBLE, 0);
+			Ss.mpiTrans->communicator->gather(&local_sendrecv_calls, 1, mpiUtils::MpiComm::DOUBLE,
+			                                  rank_sendrecv_calls.data(), 1, mpiUtils::MpiComm::DOUBLE, 0);
+			mpi_time_end_summary_collective += static_cast<float>(MPI_Wtime() - mpi_report_collective_start);
+    #endif // MPI_FINAL_SENDRECV_SUMMARY END
+#endif
+
+			float runtime_output_files_max;
+#if MPI_TIMING_DETAIL
+		mpi_report_collective_start = MPI_Wtime();
+#endif
+		Ss.mpiTrans->communicator->allReduce(&runtime_output_files, &runtime_output_files_max, 1, mpiUtils::MpiComm::FLOAT, mpiUtils::MpiComm::MAX);
+#if MPI_TIMING_DETAIL
+		mpi_time_end_summary_collective += static_cast<float>(MPI_Wtime() - mpi_report_collective_start);
+#endif
+		runtime_output_files = runtime_output_files_max;
+
+		float wall_time_max;
+#if MPI_TIMING_DETAIL
+		mpi_report_collective_start = MPI_Wtime();
+#endif
+		Ss.mpiTrans->communicator->allReduce(&wall_time, &wall_time_max, 1, mpiUtils::MpiComm::FLOAT, mpiUtils::MpiComm::MAX);
+#if MPI_TIMING_DETAIL
+		mpi_time_end_summary_collective += static_cast<float>(MPI_Wtime() - mpi_report_collective_start);
+#endif
+		wall_time = wall_time_max;
+
+		struct
+		{
+			float value;
+			int rank;
+		} runtime_compute_local, runtime_compute_max;
+		runtime_compute_local.value = pure_total + mpi_total;
+		runtime_compute_local.rank = rank;
+#if MPI_TIMING_DETAIL
+		mpi_report_collective_start = MPI_Wtime();
+#endif
+		MPI_Allreduce(&runtime_compute_local, &runtime_compute_max, 1, MPI_FLOAT_INT, MPI_MAXLOC,
+		              Ss.mpiTrans->communicator->getComm());
+#if MPI_TIMING_DETAIL
+		mpi_time_end_summary_collective += static_cast<float>(MPI_Wtime() - mpi_report_collective_start);
+#endif
+		int max_rank = runtime_compute_max.rank;
+
+		// Broadcast totals from the max-runtime rank so pure + comm equals rank max.
+#if MPI_TIMING_DETAIL
+		mpi_report_collective_start = MPI_Wtime();
+#endif
+		Ss.mpiTrans->communicator->bcast(&pure_total, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&mpi_total, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+
+#if RUNTIME_TIMING_DETAIL
+		// Broadcast per-module pure compute detail from the max-runtime rank.
+		Ss.mpiTrans->communicator->bcast(&runtime_pure_bc, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&runtime_pure_updatestates, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&runtime_pure_computelu, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&runtime_pure_updateu, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&runtime_pure_getdt, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&runtime_pure_rea, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+#endif
+
+#if MPI_TIMING_DETAIL
+		// Broadcast communication detail from the max-runtime rank.
+		Ss.mpiTrans->communicator->bcast(&mpi_time_getdt_sync_wait, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&mpi_time_getdt_allreduce, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&mpi_time_bc_sendrecv, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&mpi_time_bc_pre_sendrecv_sync_wait, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&mpi_time_bc_pair_phase_sync_wait, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&mpi_time_bc_post_sendrecv_sync_wait, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&mpi_time_computelu_sync_wait, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&mpi_time_computelu_allreduce, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&mpi_time_updatestates_bocast_reduce, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&mpi_time_fluid_misc_reduce, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&mpi_time_fluid_misc_sync, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&mpi_time_end_summary_collective, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+		Ss.mpiTrans->communicator->bcast(&mpi_time_end_summary_sync, 1, mpiUtils::MpiComm::FLOAT, max_rank);
+#endif
+#if MPI_TIMING_DETAIL
+		mpi_time_end_summary_collective += static_cast<float>(MPI_Wtime() - mpi_report_collective_start);
+#endif
+		runtime_compute = pure_total + mpi_total;
+#endif
+
+		if (rank == 0)
+		{
+			float per_step = runtime_compute / float(Iteration);
+
+			std::cout << "Iterations:                    " << Iteration << "\n";
+			std::cout << std::fixed << std::setprecision(3);
+			std::cout << "Wall runtime(s):               " << std::setw(12) << wall_time << " s\n";
+#ifdef USE_MPI
+			std::cout << "Rank MAX runtime(s):           " << std::setw(12) << runtime_compute << " s\n";
+#else
+			std::cout << "Total runtime(s):              " << std::setw(12) << runtime_compute << " s\n";
+#endif
+			std::cout << std::setprecision(5);
+			std::cout << "Per-step runtime(s):           " << std::setw(12) << per_step << " s/step\n";
+#if defined(USE_MPI) && !MPI_TIMING_DETAIL
+			std::cout << "Module runtime sum(s):         " << std::setw(12) << std::setprecision(3) << pure_total << " s\n";
+#else
+			std::cout << "Pure computation runtime(s):   " << std::setw(12) << std::setprecision(3) << pure_total << " s\n";
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+			std::cout << "Comm overhead time(s):         " << std::setw(12) << std::setprecision(3) << mpi_total << " s\n";
+#endif
+#endif
+			std::cout << "Output Files time(s):          " << std::setw(12) << std::setprecision(3) << runtime_output_files << " s\n";
+#if RUNTIME_TIMING_DETAIL
+			std::cout << "-------------------------------------------------------------\n";
+			std::cout << "Module runtimes detail:\n";
+			float iter_f = float(Iteration);
+			auto pct = [](float part, float total) {
+				return total > 0.0f ? 100.0f * part / total : 0.0f;
+			};
+			std::cout << std::setprecision(5);
+			std::cout << "    BoundaryCondition:          " << std::setw(12) << runtime_pure_bc / iter_f << " s/step (" << std::setw(6) << std::setprecision(1) << pct(runtime_pure_bc, pure_total) << "%)\n";
+			std::cout << "    UpdateStates:               " << std::setw(12) << std::setprecision(5) << runtime_pure_updatestates / iter_f << " s/step (" << std::setw(6) << std::setprecision(1) << pct(runtime_pure_updatestates, pure_total) << "%)\n";
+			std::cout << "    ComputeLU:                  " << std::setw(12) << std::setprecision(5) << runtime_pure_computelu / iter_f << " s/step (" << std::setw(6) << std::setprecision(1) << pct(runtime_pure_computelu, pure_total) << "%)\n";
+			std::cout << "    UpdateU:                    " << std::setw(12) << std::setprecision(5) << runtime_pure_updateu / iter_f << " s/step (" << std::setw(6) << std::setprecision(1) << pct(runtime_pure_updateu, pure_total) << "%)\n";
+			std::cout << "    GetDt:                      " << std::setw(12) << std::setprecision(5) << runtime_pure_getdt / iter_f << " s/step (" << std::setw(6) << std::setprecision(1) << pct(runtime_pure_getdt, pure_total) << "%)\n";
+			if (runtime_pure_rea > 0.0f)
+			{
+				std::cout << "    Reaction:                   " << std::setw(12) << std::setprecision(5) << runtime_pure_rea / iter_f << " s/step (" << std::setw(6) << std::setprecision(1) << pct(runtime_pure_rea, pure_total) << "%)\n";
+			}
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+			std::cout << "-------------------------------------------------------------\n";
+			std::cout << "Comm overhead detail:\n";
+			std::cout << "    getdt_allreduce:            " << std::setw(12) << std::setprecision(5) << mpi_time_getdt_allreduce / iter_f << " s/step (" << std::setw(6) << std::setprecision(1) << pct(mpi_time_getdt_allreduce, mpi_total) << "%)\n";
+			std::cout << "    bc_sendrecv:                " << std::setw(12) << std::setprecision(5) << mpi_time_bc_sendrecv / iter_f << " s/step (" << std::setw(6) << std::setprecision(1) << pct(mpi_time_bc_sendrecv, mpi_total) << "%)\n";
+			std::cout << "    bc_pre_sendrecv_sync_wait:  " << std::setw(12) << std::setprecision(5) << mpi_time_bc_pre_sendrecv_sync_wait / iter_f << " s/step (" << std::setw(6) << std::setprecision(1) << pct(mpi_time_bc_pre_sendrecv_sync_wait, mpi_total) << "%)\n";
+			std::cout << "    bc_pair_phase_sync_wait:    " << std::setw(12) << std::setprecision(5) << mpi_time_bc_pair_phase_sync_wait / iter_f << " s/step (" << std::setw(6) << std::setprecision(1) << pct(mpi_time_bc_pair_phase_sync_wait, mpi_total) << "%)\n";
+			std::cout << "    bc_post_sendrecv_sync_wait: " << std::setw(12) << std::setprecision(5) << mpi_time_bc_post_sendrecv_sync_wait / iter_f << " s/step (" << std::setw(6) << std::setprecision(1) << pct(mpi_time_bc_post_sendrecv_sync_wait, mpi_total) << "%)\n";
+			std::cout << "    computelu_allreduce:        " << std::setw(12) << std::setprecision(5) << mpi_time_computelu_allreduce / iter_f << " s/step (" << std::setw(6) << std::setprecision(1) << pct(mpi_time_computelu_allreduce, mpi_total) << "%)\n";
+			std::cout << "    updatestates_bocast_reduce: " << std::setw(12) << std::setprecision(5) << mpi_time_updatestates_bocast_reduce / iter_f << " s/step (" << std::setw(6) << std::setprecision(1) << pct(mpi_time_updatestates_bocast_reduce, mpi_total) << "%)\n";
+			if (mpi_time_fluid_misc_reduce > 0.0f)
+				std::cout << "    fluid_misc_reduce:          " << std::setw(12) << std::setprecision(5) << mpi_time_fluid_misc_reduce / iter_f << " s/step (" << std::setw(6) << std::setprecision(1) << pct(mpi_time_fluid_misc_reduce, mpi_total) << "%)\n";
+			std::cout << "-------------------------------------------------------------\n";
+			std::cout << "Sync wait diagnostics (included in owning module runtime):\n";
+			std::cout << "    getdt_sync_wait:            " << std::setw(12) << std::setprecision(5) << mpi_time_getdt_sync_wait / iter_f << " s/step\n";
+			std::cout << "    computelu_sync_wait:        " << std::setw(12) << std::setprecision(5) << mpi_time_computelu_sync_wait / iter_f << " s/step\n";
+			if (mpi_time_fluid_misc_sync > 0.0f)
+				std::cout << "    fluid_misc_sync_wait:       " << std::setw(12) << std::setprecision(5) << mpi_time_fluid_misc_sync / iter_f << " s/step\n";
+			std::cout << "-------------------------------------------------------------\n";
+			std::cout << "Final report MPI detail (excluded from per-step runtime):\n";
+			std::cout << "    collective(end_summary):    " << std::setw(12) << std::setprecision(5) << mpi_time_end_summary_collective << " s\n";
+			std::cout << "    sync(end_summary):          " << std::setw(12) << std::setprecision(5) << mpi_time_end_summary_sync << " s\n";
+#endif
+#endif
+#ifdef USE_MPI
+#if MPI_TIMING_DETAIL && MPI_FINAL_SENDRECV_SUMMARY
+			std::cout << "-------------------------------------------------------------\n";
+			std::cout << "Per-rank sendrecv(MPI) bandwidth detail:\n";
+			for (int r = 0; r < nranks; ++r)
+			{
+				double time_per_step = rank_sendrecv_time[r] / static_cast<double>(Iteration);
+				double bytes_per_step = rank_sendrecv_bytes[r] / static_cast<double>(Iteration);
+				double calls_per_step = rank_sendrecv_calls[r] / static_cast<double>(Iteration);
+				double avg_time_per_call = (rank_sendrecv_calls[r] > 0.0)
+					? rank_sendrecv_time[r] / rank_sendrecv_calls[r]
+					: 0.0;
+				double bandwidth_oneway_gbs = (rank_sendrecv_time[r] > 0.0)
+					? rank_sendrecv_bytes[r] / rank_sendrecv_time[r] / 1.0e9
+					: 0.0;
+				double bandwidth_bidir_gbs = 2.0 * bandwidth_oneway_gbs;
+				std::cout << "    rank " << std::setw(4) << r
+				          << ": time " << std::setw(12) << std::setprecision(5) << time_per_step
+				          << " s/step, B(send) " << std::setw(12) << std::setprecision(5) << bytes_per_step / 1.0e6
+				          << " MB/step, calls " << std::setw(8) << std::setprecision(3) << calls_per_step
+				          << "/step, avg_time/call " << std::setw(10) << std::setprecision(5) << avg_time_per_call
+				          << " s"
+				          << ", BW(one-way) " << std::setw(10) << std::setprecision(3) << bandwidth_oneway_gbs
+				          << " GB/s, BW(bidir) " << std::setw(10) << std::setprecision(3) << bandwidth_bidir_gbs
+				          << " GB/s\n";
+			}
+#endif
 #endif
 		}
-        std::cout << "runtime: " << runtime_total << "\n";
 	}
 }
 
@@ -394,9 +817,7 @@ bool XFLUIDS::SinglePhaseSolverRK3rd(sycl::queue &q, int rank, int Step, real_t 
 		error_times_patched += fluids[n]->error_patched_times;
 #ifdef USE_MPI
 	int Etemp;
-	Ss.mpiTrans->communicator->synchronize();
 	Ss.mpiTrans->communicator->allReduce(&error_times_patched, &Etemp, 1, mpiUtils::MpiComm::INT, mpiUtils::MpiComm::SUM);
-	Ss.mpiTrans->communicator->synchronize();
 	error_times_patched = Etemp;
 #endif
 	if (error_times_patched > 10)
@@ -412,7 +833,7 @@ bool XFLUIDS::SinglePhaseSolverRK3rd(sycl::queue &q, int rank, int Step, real_t 
 
 bool XFLUIDS::EstimateNAN(sycl::queue &q, const real_t Time, const int Step, const int rank, const int flag)
 {
-	std::chrono::high_resolution_clock::time_point runtime_nan_start_time = std::chrono::high_resolution_clock::now();
+	xfluids_time_point runtime_nan_start_time = XFluidsTimerNow();
 
 	bool error = false, errors[NumFluid];
 	for (int n = 0; n < NumFluid; n++)
@@ -427,7 +848,7 @@ bool XFLUIDS::EstimateNAN(sycl::queue &q, const real_t Time, const int Step, con
 	if (error)
 		Output(q, OutAtThis.Reinitialize(Time, "UErs_" + StepEr), 1);
 #ifdef USE_MPI
-	error = Ss.mpiTrans->BocastTrue(error);
+		error = Ss.mpiTrans->BocastTrue(error);
 #endif // end USE_MPI
 	if (error)
 		Output(q, OutAtThis.Reinitialize(Time, "UErr_" + StepEr), 2);
@@ -442,84 +863,90 @@ bool XFLUIDS::RungeKuttaSP3rd(sycl::queue &q, int rank, int Step, real_t Time, i
 {
 	// estimate if rho is_nan or <0 or is_inf
 	bool error = false;
-	std::chrono::high_resolution_clock::time_point runtime_start_time;
+	xfluids_time_point runtime_start_time;
+
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	auto mpi_comm_total = [&]() {
+		return mpi_time_bc_sendrecv
+		       + mpi_time_bc_pre_sendrecv_sync_wait
+		       + mpi_time_bc_pair_phase_sync_wait
+		       + mpi_time_bc_post_sendrecv_sync_wait
+		       + mpi_time_getdt_allreduce
+		       + mpi_time_computelu_allreduce
+		       + mpi_time_updatestates_bocast_reduce
+		       + mpi_time_fluid_misc_reduce;
+	};
+#endif
+
+	auto time_and_mpi = [&](auto &total_ref, auto &pure_ref, auto &&fn) {
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+		float mpi_comm0 = mpi_comm_total();
+#endif
+		runtime_start_time = XFluidsTimerNow();
+		fn();
+		float t = OutThisTime(runtime_start_time);
+		total_ref += t;
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+		float mpi_delta = mpi_comm_total() - mpi_comm0;
+		pure_ref += t - mpi_delta;
+#else
+		pure_ref += t;
+#endif
+	};
+
 	switch (flag)
 	{
 	case 1:
 		// the fisrt step
-		runtime_start_time = std::chrono::high_resolution_clock::now();
-		BoundaryCondition(q, 0);
-		runtime_boundary += OutThisTime(runtime_start_time);
+		time_and_mpi(runtime_boundary, runtime_pure_bc, [&]{ BoundaryCondition(q, 0, "RK1"); });
 
-		runtime_start_time = std::chrono::high_resolution_clock::now();
-		if (UpdateStates(q, 0, Time, Step, "_RK1"))
-			return true;
-		runtime_updatestates += OutThisTime(runtime_start_time);
+		time_and_mpi(runtime_updatestates, runtime_pure_updatestates, [&]{ if (UpdateStates(q, 0, Time, Step, "_RK1")) error = true; });
+		if (error) return true;
 
-		runtime_start_time = std::chrono::high_resolution_clock::now();
-		ComputeLU(q, 0);
-		runtime_computelu += OutThisTime(runtime_start_time);
+		time_and_mpi(runtime_computelu, runtime_pure_computelu, [&]{ ComputeLU(q, 0); });
 #if ESTIM_NAN
 		if (EstimateNAN(q, Time, Step, rank, flag))
 			return true;
 #endif // end ESTIM_NAN
 
-		runtime_start_time = std::chrono::high_resolution_clock::now();
-		UpdateU(q, 1);
-		runtime_updateu += OutThisTime(runtime_start_time);
+		time_and_mpi(runtime_updateu, runtime_pure_updateu, [&]{ UpdateU(q, 1); });
 		break;
 
 	case 2:
 		// the second step
-		runtime_start_time = std::chrono::high_resolution_clock::now();
-		BoundaryCondition(q, 1);
-		runtime_boundary += OutThisTime(runtime_start_time);
+		time_and_mpi(runtime_boundary, runtime_pure_bc, [&]{ BoundaryCondition(q, 1, "RK2"); });
 
-		runtime_start_time = std::chrono::high_resolution_clock::now();
-		if (UpdateStates(q, 1, Time, Step, "_RK2"))
-			return true;
-		runtime_updatestates += OutThisTime(runtime_start_time);
+		time_and_mpi(runtime_updatestates, runtime_pure_updatestates, [&]{ if (UpdateStates(q, 1, Time, Step, "_RK2")) error = true; });
+		if (error) return true;
 
-		runtime_start_time = std::chrono::high_resolution_clock::now();
-		ComputeLU(q, 1);
-		runtime_computelu += OutThisTime(runtime_start_time);
+		time_and_mpi(runtime_computelu, runtime_pure_computelu, [&]{ ComputeLU(q, 1); });
 #if ESTIM_NAN
 		if (EstimateNAN(q, Time, Step, rank, flag))
 			return true;
 #endif // end ESTIM_NAN
 
-		runtime_start_time = std::chrono::high_resolution_clock::now();
-		UpdateU(q, 2);
-		runtime_updateu += OutThisTime(runtime_start_time);
+		time_and_mpi(runtime_updateu, runtime_pure_updateu, [&]{ UpdateU(q, 2); });
 		break;
 
 	case 3:
 		// the third step
-		runtime_start_time = std::chrono::high_resolution_clock::now();
-		BoundaryCondition(q, 1);
-		runtime_boundary += OutThisTime(runtime_start_time);
+		time_and_mpi(runtime_boundary, runtime_pure_bc, [&]{ BoundaryCondition(q, 1, "RK3"); });
 
-		runtime_start_time = std::chrono::high_resolution_clock::now();
-		if (UpdateStates(q, 1, Time, Step, "_RK3"))
-			return true;
-		runtime_updatestates += OutThisTime(runtime_start_time);
+		time_and_mpi(runtime_updatestates, runtime_pure_updatestates, [&]{ if (UpdateStates(q, 1, Time, Step, "_RK3")) error = true; });
+		if (error) return true;
 
-		runtime_start_time = std::chrono::high_resolution_clock::now();
-		ComputeLU(q, 1);
-		runtime_computelu += OutThisTime(runtime_start_time);
+		time_and_mpi(runtime_computelu, runtime_pure_computelu, [&]{ ComputeLU(q, 1); });
 #if ESTIM_NAN
 		if (EstimateNAN(q, Time, Step, rank, flag))
 			return true;
 #endif // end ESTIM_NAN
 
-		runtime_start_time = std::chrono::high_resolution_clock::now();
-		UpdateU(q, 3);
-		runtime_updateu += OutThisTime(runtime_start_time);
+		time_and_mpi(runtime_updateu, runtime_pure_updateu, [&]{ UpdateU(q, 3); });
 		break;
 	}
 
-	if (0 == rank)
-		std::cout << "<<<<<<<<<<<<<< NS time advancing RungeKutta Step " << flag << " has been done" << std::endl;
+	// if (0 == rank)
+	// 	std::cout << "<<<<<<<<<<<<<< NS time advancing RungeKutta Step " << flag << " has been done" << std::endl;
 
 	return false;
 }
@@ -527,18 +954,34 @@ bool XFLUIDS::RungeKuttaSP3rd(sycl::queue &q, int rank, int Step, real_t Time, i
 real_t XFLUIDS::ComputeTimeStep(sycl::queue &q)
 {
 	real_t dt_ref = _DF(1.0e-10);
-	std::chrono::high_resolution_clock::time_point runtime_dt_start_time = std::chrono::high_resolution_clock::now();
+
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	float fluid_getdt_sync0 = fluids[0]->mpi_time_getdt_sync_wait;
+	float fluid_getdt_reduce0 = fluids[0]->mpi_time_getdt_allreduce;
+	float fluid_misc_reduce0 = fluids[0]->mpi_time_fluid_misc_reduce;
+	float fluid_misc_sync0 = fluids[0]->mpi_time_fluid_misc_sync;
+#endif
+	xfluids_time_point runtime_dt_start_time = XFluidsTimerNow();
 	dt_ref = fluids[0]->GetFluidDt(q, Iteration, physicalTime);
 
-// // if MPI used, get the minimum of all ranks
-#ifdef USE_MPI
-	real_t temp;
-	Ss.mpiTrans->communicator->synchronize();
-	Ss.mpiTrans->communicator->allReduce(&dt_ref, &temp, 1, Ss.mpiTrans->data_type, mpiUtils::MpiComm::MIN);
-	dt_ref = temp;
-#endif
+// // GetFluidDt already performs allReduce on uvw_c_max, no additional reduce needed
 
-	runtime_getdt += OutThisTime(runtime_dt_start_time);
+	float t = OutThisTime(runtime_dt_start_time);
+	runtime_getdt += t;
+
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	float d_getdt_sync = fluids[0]->mpi_time_getdt_sync_wait - fluid_getdt_sync0;
+	float d_getdt_reduce = fluids[0]->mpi_time_getdt_allreduce - fluid_getdt_reduce0;
+	float d_misc_reduce = fluids[0]->mpi_time_fluid_misc_reduce - fluid_misc_reduce0;
+	float d_misc_sync = fluids[0]->mpi_time_fluid_misc_sync - fluid_misc_sync0;
+	runtime_pure_getdt += t - d_getdt_reduce - d_misc_reduce;
+	mpi_time_getdt_sync_wait += d_getdt_sync;
+	mpi_time_getdt_allreduce += d_getdt_reduce;
+	mpi_time_fluid_misc_reduce += d_misc_reduce;
+	mpi_time_fluid_misc_sync += d_misc_sync;
+#else
+	runtime_pure_getdt += t;
+#endif
 
 	return dt_ref;
 }
@@ -546,6 +989,14 @@ real_t XFLUIDS::ComputeTimeStep(sycl::queue &q)
 void XFLUIDS::ComputeLU(sycl::queue &q, int flag)
 {
 	std::vector<float> LU_rt_temp = fluids[0]->ComputeFluidLU(q, flag);
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	if (!LU_rt_temp.empty())
+	{
+		if (LU_rt_temp.size() >= 2)
+			mpi_time_computelu_sync_wait += LU_rt_temp[LU_rt_temp.size() - 2];
+		mpi_time_computelu_allreduce += LU_rt_temp.back();
+	}
+#endif
 	// vector.resize() has to do only once:
 	static bool dummy = (LU_rt.resize(LU_rt_temp.size()), LU_rt.assign(LU_rt.size(), 0), true);
 	for (size_t i = 0; i < LU_rt.size(); i++)
@@ -558,10 +1009,99 @@ void XFLUIDS::UpdateU(sycl::queue &q, int flag)
 		fluids[n]->UpdateFluidURK3(q, flag, dt);
 }
 
-void XFLUIDS::BoundaryCondition(sycl::queue &q, int flag)
+void XFLUIDS::BoundaryCondition(sycl::queue &q, int flag, const char *rk_label)
 {
+	const bool count_sendrecv_stats = rk_label && rk_label[0] != '\0';
 	for (int n = 0; n < NumFluid; n++)
+	{
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+		float sendrecv0 = fluids[n]->mpi_time_bc_sendrecv;
+		float pre_sync0 = fluids[n]->mpi_time_bc_pre_sendrecv_sync_wait;
+		float pair_sync0 = fluids[n]->mpi_time_bc_pair_phase_sync_wait;
+		float post_sync0 = fluids[n]->mpi_time_bc_post_sendrecv_sync_wait;
+		double sendrecv_bytes0 = fluids[n]->MPI_trans_bytes;
+		double sendrecv_calls0 = fluids[n]->mpi_sendrecv_calls;
+#endif
 		fluids[n]->BoundaryCondition(q, Ss.Boundarys, flag);
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+		if (count_sendrecv_stats)
+		{
+			mpi_time_bc_sendrecv += fluids[n]->mpi_time_bc_sendrecv - sendrecv0;
+			mpi_time_bc_pre_sendrecv_sync_wait += fluids[n]->mpi_time_bc_pre_sendrecv_sync_wait - pre_sync0;
+			mpi_time_bc_pair_phase_sync_wait += fluids[n]->mpi_time_bc_pair_phase_sync_wait - pair_sync0;
+			mpi_time_bc_post_sendrecv_sync_wait += fluids[n]->mpi_time_bc_post_sendrecv_sync_wait - post_sync0;
+			mpi_sendrecv_bytes += fluids[n]->MPI_trans_bytes - sendrecv_bytes0;
+			mpi_sendrecv_calls += fluids[n]->mpi_sendrecv_calls - sendrecv_calls0;
+		}
+#endif
+	}
+#if defined(USE_MPI) && MPI_TIMING_DETAIL && MPI_RK_SENDRECV_DETAIL
+	if (rk_label && rk_label[0] != '\0' && nranks > 1)
+	{
+		double local_dir_time[3] = {fluids[0]->mpi_dir_time[0], fluids[0]->mpi_dir_time[1], fluids[0]->mpi_dir_time[2]};
+		double local_dir_bytes[3] = {fluids[0]->mpi_dir_bytes[0], fluids[0]->mpi_dir_bytes[1], fluids[0]->mpi_dir_bytes[2]};
+		double local_face_time[6] = {fluids[0]->mpi_face_time[0], fluids[0]->mpi_face_time[1], fluids[0]->mpi_face_time[2],
+		                             fluids[0]->mpi_face_time[3], fluids[0]->mpi_face_time[4], fluids[0]->mpi_face_time[5]};
+		double local_face_bytes[6] = {fluids[0]->mpi_face_bytes[0], fluids[0]->mpi_face_bytes[1], fluids[0]->mpi_face_bytes[2],
+		                              fluids[0]->mpi_face_bytes[3], fluids[0]->mpi_face_bytes[4], fluids[0]->mpi_face_bytes[5]};
+		int local_face_nbr[6] = {Ss.mpiTrans->neighborsRank[XMIN], Ss.mpiTrans->neighborsRank[XMAX],
+		                         Ss.mpiTrans->neighborsRank[YMIN], Ss.mpiTrans->neighborsRank[YMAX],
+		                         Ss.mpiTrans->neighborsRank[ZMIN], Ss.mpiTrans->neighborsRank[ZMAX]};
+		std::vector<double> all_dir_time(nranks * 3, 0.0);
+		std::vector<double> all_dir_bytes(nranks * 3, 0.0);
+		std::vector<double> all_face_time(nranks * 6, 0.0);
+		std::vector<double> all_face_bytes(nranks * 6, 0.0);
+		std::vector<int> all_face_nbr(nranks * 6, 0);
+		Ss.mpiTrans->communicator->gather(local_dir_time, 3, mpiUtils::MpiComm::DOUBLE,
+		                                  all_dir_time.data(), 3, mpiUtils::MpiComm::DOUBLE, 0);
+		Ss.mpiTrans->communicator->gather(local_dir_bytes, 3, mpiUtils::MpiComm::DOUBLE,
+		                                  all_dir_bytes.data(), 3, mpiUtils::MpiComm::DOUBLE, 0);
+		Ss.mpiTrans->communicator->gather(local_face_time, 6, mpiUtils::MpiComm::DOUBLE,
+		                                  all_face_time.data(), 6, mpiUtils::MpiComm::DOUBLE, 0);
+		Ss.mpiTrans->communicator->gather(local_face_bytes, 6, mpiUtils::MpiComm::DOUBLE,
+		                                  all_face_bytes.data(), 6, mpiUtils::MpiComm::DOUBLE, 0);
+		Ss.mpiTrans->communicator->gather(local_face_nbr, 6, mpiUtils::MpiComm::INT,
+		                                  all_face_nbr.data(), 6, mpiUtils::MpiComm::INT, 0);
+		if (rank == 0)
+		{
+			const char *dir_names[3] = {"X", "Y", "Z"};
+			const char *face_names[6] = {"XMIN", "XMAX", "YMIN", "YMAX", "ZMIN", "ZMAX"};
+			std::cout << "RK sendrecv detail: step " << Iteration << " " << rk_label << "\n";
+			for (int r = 0; r < nranks; ++r)
+			{
+				std::cout << "    rank " << std::setw(4) << r << ":";
+				for (int d = 0; d < 3; ++d)
+				{
+					double t = all_dir_time[r * 3 + d];
+					double b = all_dir_bytes[r * 3 + d];
+					double bw_oneway = (t > 0.0) ? b / t / 1.0e9 : 0.0;
+					double bw_bidir = 2.0 * bw_oneway;
+					std::cout << " " << dir_names[d]
+					          << "(t=" << std::setw(9) << std::setprecision(5) << t
+					          << "s, B(send)=" << std::setw(8) << std::setprecision(4) << b / 1.0e6
+					          << "MB, BW(one-way)=" << std::setw(7) << std::setprecision(3) << bw_oneway
+					          << "GB/s, BW(bidir)=" << std::setw(7) << std::setprecision(3) << bw_bidir << "GB/s)";
+				}
+				std::cout << "\n";
+				std::cout << "        faces:";
+				for (int f = 0; f < 6; ++f)
+				{
+					double t = all_face_time[r * 6 + f];
+					double b = all_face_bytes[r * 6 + f];
+					double bw_oneway = (t > 0.0) ? b / t / 1.0e9 : 0.0;
+					double bw_bidir = 2.0 * bw_oneway;
+					std::cout << " " << face_names[f]
+					          << "(nbr=" << std::setw(4) << all_face_nbr[r * 6 + f]
+					          << ", t=" << std::setw(9) << std::setprecision(5) << t
+					          << "s, B(send)=" << std::setw(8) << std::setprecision(4) << b / 1.0e6
+					          << "MB, BW(one-way)=" << std::setw(7) << std::setprecision(3) << bw_oneway
+					          << "GB/s, BW(bidir)=" << std::setw(7) << std::setprecision(3) << bw_bidir << "GB/s)";
+				}
+				std::cout << "\n";
+			}
+		}
+	}
+#endif
 }
 
 bool XFLUIDS::UpdateStates(sycl::queue &q, int flag, const real_t Time, const int Step, std::string RkStep)
@@ -585,7 +1125,13 @@ bool XFLUIDS::UpdateStates(sycl::queue &q, int flag, const real_t Time, const in
 		if (error_t)
 			Output(q, OutAtThis.Reinitialize(Time, "PErs_" + Stepstr + RkStep), 1);
 #ifdef USE_MPI
+#if MPI_TIMING_DETAIL
+		double mpi_reduce_start = MPI_Wtime();
+#endif
 		error_t = Ss.mpiTrans->BocastTrue(error_t);
+#if MPI_TIMING_DETAIL
+		mpi_time_updatestates_bocast_reduce += static_cast<float>(MPI_Wtime() - mpi_reduce_start);
+#endif
 #endif // end USE_MPI
 		if (error_t)
 			Output(q, OutAtThis.Reinitialize(Time, "PErr_" + Stepstr + RkStep), 2);
@@ -618,13 +1164,22 @@ void XFLUIDS::InitialCondition(sycl::queue &q)
 	for (int n = 0; n < NumFluid; n++)
 		fluids[n]->InitialU(q);
 
+#if CHECKPOINT_RESTART
 	ReadCheckingPoint = Read_Ubak(q, rank, &(Iteration), &(physicalTime), &(duration_backup));
 	duration = duration_backup;
+#else
+	(void)q;
+	ReadCheckingPoint = false;
+	duration = 0.0f;
+#endif
 }
 
 bool XFLUIDS::Reaction(sycl::queue &q, const real_t dt, const real_t Time, const int Step)
 {
-	std::chrono::high_resolution_clock::time_point runtime_reation = std::chrono::high_resolution_clock::now();
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	float mpi_comm0 = mpi_time_updatestates_bocast_reduce + mpi_time_fluid_misc_reduce;
+#endif
+	xfluids_time_point runtime_reation = XFluidsTimerNow();
 
 	if (UpdateStates(q, 0, Time, Step, "_React"))
 		return true;
@@ -633,19 +1188,33 @@ bool XFLUIDS::Reaction(sycl::queue &q, const real_t dt, const real_t Time, const
 	if (SlipOrder == std::string("Strang"))
 		tem_dt *= _DF(0.5);
 	fluids[0]->ODESolver(q, tem_dt);
+	if (UpdateStates(q, 0, Time, Step, "_ReactPost"))
+		return true;
 
-	runtime_rea += OutThisTime(runtime_reation);
+	float t = OutThisTime(runtime_reation);
+	runtime_rea += t;
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	float mpi_t = (mpi_time_updatestates_bocast_reduce + mpi_time_fluid_misc_reduce) - mpi_comm0;
+	runtime_pure_rea += t - mpi_t;
+#else
+	runtime_pure_rea += t;
+#endif
 
+#if ESTIM_NAN
 	return EstimateNAN(q, Time, Step, rank, 4);
-
+#endif // end ESTIM_NAN
 	return false;
 }
 
 void XFLUIDS::CopyToUbak(sycl::queue &q)
 {
+#if CHECKPOINT_RESTART
 	for (int n = 0; n < NumFluid; n++)
 		q.memcpy(fluids[n]->Ubak, fluids[n]->d_U, Ss.cellbytes);
 	q.wait();
+#else
+	(void)q;
+#endif
 }
 
 void XFLUIDS::CopyToU(sycl::queue &q)
@@ -657,6 +1226,14 @@ void XFLUIDS::CopyToU(sycl::queue &q)
 
 void XFLUIDS::Output_Ubak(const int rank, const int Step, const real_t Time, const float Time_consumption, bool solution)
 {
+#if !CHECKPOINT_RESTART
+	(void)rank;
+	(void)Step;
+	(void)Time;
+	(void)Time_consumption;
+	(void)solution;
+	return;
+#else
 	std::string file_name;
 	if (solution)
 		file_name = OutputDir + "/cal/" + outputPrefix + "_CheckingPoint";
@@ -673,8 +1250,9 @@ void XFLUIDS::Output_Ubak(const int rank, const int Step, const real_t Time, con
 		fout.write((char *)&(Step), sizeof(Step));
 		fout.write((char *)&(Time), sizeof(Time));
 		fout.write((char *)&(Time_consumption), sizeof(duration));
+		const std::streamsize cellbytes_stream = static_cast<std::streamsize>(Ss.cellbytes);
 		for (size_t n = 0; n < NumFluid; n++)
-			fout.write((char *)(fluids[n]->Ubak), Ss.cellbytes);
+			fout.write((char *)(fluids[n]->Ubak), cellbytes_stream);
 		fout.close();
 	}
 
@@ -684,11 +1262,21 @@ void XFLUIDS::Output_Ubak(const int rank, const int Step, const real_t Time, con
 			std::cout << "Solution ";
 		std::cout << "CheckingPoint file of Step = " << Step << " has been output." << std::endl;
 	}
+#endif
 }
 
 bool XFLUIDS::Read_Ubak(sycl::queue &q, const int rank, int *Step, real_t *Time, float *Time_consumption)
 {
-	int size = Ss.cellbytes, all_read = 1;
+#if !CHECKPOINT_RESTART
+	(void)q;
+	(void)rank;
+	(void)Step;
+	(void)Time;
+	(void)Time_consumption;
+	return false;
+#else
+	const std::streamsize size = static_cast<std::streamsize>(Ss.cellbytes);
+	int all_read = 1;
 	std::string file_name;
 	file_name = OutputDir + "/" + outputPrefix + "_CheckingPoint";
 #ifdef USE_MPI
@@ -699,9 +1287,9 @@ bool XFLUIDS::Read_Ubak(sycl::queue &q, const int rank, int *Step, real_t *Time,
 	if (!fin.is_open())
 		all_read = 0;
 #ifdef USE_MPI
-	int root, maybe_root = (all_read ? 0 : rank);
-	Ss.mpiTrans->communicator->allReduce(&maybe_root, &root, 1, mpiUtils::MpiComm::INT, mpiUtils::MpiComm::MAX);
-	Ss.mpiTrans->communicator->bcast(&(all_read), 1, mpiUtils::MpiComm::INT, root);
+	int all_read_global = 0;
+	Ss.mpiTrans->communicator->allReduce(&all_read, &all_read_global, 1, mpiUtils::MpiComm::INT, mpiUtils::MpiComm::MIN);
+	all_read = all_read_global;
 #endif
 	if (!all_read)
 	{
@@ -721,12 +1309,14 @@ bool XFLUIDS::Read_Ubak(sycl::queue &q, const int rank, int *Step, real_t *Time,
 	q.wait();
 
 	return true; // ReIni U for additonal continued caculate
+#endif
 }
 
 void XFLUIDS::CopyDataFromDevice(sycl::queue &q, bool error)
 {
 	// copy mem from device to host
-	int bytes = Ss.bytes, cellbytes = Ss.cellbytes;
+	const long bytes = Ss.bytes;
+	const long cellbytes = Ss.cellbytes;
 	for (int n = 0; n < NumFluid; n++)
 	{
 		q.memcpy(fluids[n]->h_fstate.rho, fluids[n]->d_fstate.rho, bytes);
@@ -832,7 +1422,11 @@ void XFLUIDS::GetCPT_OutRanks(int *OutRanks, OutSize &CVTI, OutSlice pos)
 	// compressible out: output dirs less than caculate dirs
 	Block bl = Ss.BlSz;
 	bool Out1, Out2, Out3;
-	int if_outrank = nranks > 1 ? -1 : rank;
+#if FLOW_FIELD_OUTPUT
+	int if_outrank = rank;
+#else
+	int if_outrank = -1;
+#endif
 	real_t temx = _DF(0.5) * bl.dx + bl.Domain_xmin;
 	real_t temy = _DF(0.5) * bl.dy + bl.Domain_ymin;
 	real_t temz = _DF(0.5) * bl.dz + bl.Domain_zmin;
@@ -849,10 +1443,12 @@ void XFLUIDS::GetCPT_OutRanks(int *OutRanks, OutSize &CVTI, OutSlice pos)
 				real_t y = bl.DimY_t * ((pos_y + _DF(0.5)) * bl.dy + bl.Domain_ymin);
 				real_t z = bl.DimZ_t * ((pos_z + _DF(0.5)) * bl.dz + bl.Domain_zmin);
 				Out1 = (!pos.OutDirX), Out2 = (!pos.OutDirY), Out3 = (!pos.OutDirZ);
+#if FLOW_FIELD_OUTPUT
 				if (Out1 || Out2 || Out3)
 				{
 					if_outrank = rank;
 				}
+#endif
 				if (Out1 && (x - bl.dx <= pos.outpos_x) && (x > pos.outpos_x))
 				{
 					CVTI.minX = i;
@@ -884,19 +1480,25 @@ void XFLUIDS::GetCPT_OutRanks(int *OutRanks, OutSize &CVTI, OutSlice pos)
 void XFLUIDS::GetSPT_OutRanks(int *OutRanks, std::vector<Criterion> &var)
 {
 	// partial out: output size less than caculate size
+#if FLOW_FIELD_OUTPUT
 	int if_outrank = !std::empty(var) ? -1 : rank;
+#else
+	int if_outrank = -1;
+#endif
 	OutSize rank_size = VTI;
 
 	for (int k = VTI.minZ; k < VTI.maxZ; k++)
 		for (int j = VTI.minY; j < VTI.maxY; j++)
 			for (int i = VTI.minX; i < VTI.maxX; i++)
 			{
-				int id = Ss.BlSz.Xmax * Ss.BlSz.Ymax * k + Ss.BlSz.Xmax * j + i;
+				const long id = XFLUIDS_MESH_ID(Ss.BlSz.Xmax, Ss.BlSz.Ymax, i, j, k);
 				for (size_t n = 0; n < var.size(); n++)
 				{
 					if (var[n].in_range(id))
 					{
+#if FLOW_FIELD_OUTPUT
 						if_outrank = rank;
+#endif
 						goto flag_out;
 						// rank_size.minX = std::max(rank_size.minX, i);
 						// rank_size.maxX = std::min(rank_size.maxX, i);
@@ -935,11 +1537,12 @@ std::vector<OutVar> XFLUIDS::Output_variables(FlowData &data, std::vector<std::s
 
 	if (1 == error)
 	{
+		const long cell_stride = Ss.BlSz.XYZmaxBlock;
 		for (size_t u = 0; u < Emax; u++)
 		{
-			vars.push_back(OutVar("E-U[" + std::to_string(u) + "]", fluids[0]->h_U, Emax, u));
-			vars.push_back(OutVar("E-U1[" + std::to_string(u) + "]", fluids[0]->h_U1, Emax, u));
-			vars.push_back(OutVar("E-LU[" + std::to_string(u) + "]", fluids[0]->h_LU, Emax, u));
+			vars.push_back(OutVar("E-U[" + std::to_string(u) + "]", fluids[0]->h_U, cell_stride, u));
+			vars.push_back(OutVar("E-U1[" + std::to_string(u) + "]", fluids[0]->h_U1, cell_stride, u));
+			vars.push_back(OutVar("E-LU[" + std::to_string(u) + "]", fluids[0]->h_LU, cell_stride, u));
 		}
 #if ESTIM_OUT
 		if (Ss.BlSz.DimX)
@@ -949,8 +1552,8 @@ std::vector<OutVar> XFLUIDS::Output_variables(FlowData &data, std::vector<std::s
 			// vars.push_back(OutVar( "E-xc3", fluids[0]->h_fstate.c2x));
 			for (size_t mm = 0; mm < Emax; mm++)
 			{
-				vars.push_back(OutVar("E-Fw-prev-x[" + std::to_string(mm) + "]", fluids[0]->h_fstate.preFwx, Emax, mm));
-				vars.push_back(OutVar("E-Fw-pstv-x[" + std::to_string(mm) + "]", fluids[0]->h_fstate.pstFwx, Emax, mm));
+				vars.push_back(OutVar("E-Fw-prev-x[" + std::to_string(mm) + "]", fluids[0]->h_fstate.preFwx, cell_stride, mm));
+				vars.push_back(OutVar("E-Fw-pstv-x[" + std::to_string(mm) + "]", fluids[0]->h_fstate.pstFwx, cell_stride, mm));
 			}
 		}
 		if (Ss.BlSz.DimY)
@@ -960,8 +1563,8 @@ std::vector<OutVar> XFLUIDS::Output_variables(FlowData &data, std::vector<std::s
 			// vars.push_back(OutVar( "E-yc3", fluids[0]->h_fstate.c2y));
 			for (size_t mm = 0; mm < Emax; mm++)
 			{
-				vars.push_back(OutVar("E-Fw-prev-y[" + std::to_string(mm) + "]", fluids[0]->h_fstate.preFwy, Emax, mm));
-				vars.push_back(OutVar("E-Fw-pstv-y[" + std::to_string(mm) + "]", fluids[0]->h_fstate.pstFwy, Emax, mm));
+				vars.push_back(OutVar("E-Fw-prev-y[" + std::to_string(mm) + "]", fluids[0]->h_fstate.preFwy, cell_stride, mm));
+				vars.push_back(OutVar("E-Fw-pstv-y[" + std::to_string(mm) + "]", fluids[0]->h_fstate.pstFwy, cell_stride, mm));
 			}
 		}
 		if (Ss.BlSz.DimZ)
@@ -971,20 +1574,20 @@ std::vector<OutVar> XFLUIDS::Output_variables(FlowData &data, std::vector<std::s
 			// vars.push_back(OutVar( "E-zc3", fluids[0]->h_fstate.c2z));
 			for (size_t mm = 0; mm < Emax; mm++)
 			{
-				vars.push_back(OutVar("E-Fw-prev-z[" + std::to_string(mm) + "]", fluids[0]->h_fstate.preFwz, Emax, mm));
-				vars.push_back(OutVar("E-Fw-pstv-z[" + std::to_string(mm) + "]", fluids[0]->h_fstate.pstFwz, Emax, mm));
+				vars.push_back(OutVar("E-Fw-prev-z[" + std::to_string(mm) + "]", fluids[0]->h_fstate.preFwz, cell_stride, mm));
+				vars.push_back(OutVar("E-Fw-pstv-z[" + std::to_string(mm) + "]", fluids[0]->h_fstate.pstFwz, cell_stride, mm));
 			}
 		}
 
 		if (Visc) // Out name of viscous out estimating Vars
 			for (size_t mm = 0; mm < Emax; mm++)
-			{
-				if (Ss.BlSz.DimX)
-					vars.push_back(OutVar("E-Fw-vis-x[" + std::to_string(mm) + "]", fluids[0]->h_fstate.visFwx, Emax, mm));
-				if (Ss.BlSz.DimY)
-					vars.push_back(OutVar("E-Fw-vis-y[" + std::to_string(mm) + "]", fluids[0]->h_fstate.visFwy, Emax, mm));
-				if (Ss.BlSz.DimZ)
-					vars.push_back(OutVar("E-Fw-vis-z[" + std::to_string(mm) + "]", fluids[0]->h_fstate.visFwz, Emax, mm));
+				{
+					if (Ss.BlSz.DimX)
+						vars.push_back(OutVar("E-Fw-vis-x[" + std::to_string(mm) + "]", fluids[0]->h_fstate.visFwx, cell_stride, mm));
+					if (Ss.BlSz.DimY)
+						vars.push_back(OutVar("E-Fw-vis-y[" + std::to_string(mm) + "]", fluids[0]->h_fstate.visFwy, cell_stride, mm));
+					if (Ss.BlSz.DimZ)
+						vars.push_back(OutVar("E-Fw-vis-z[" + std::to_string(mm) + "]", fluids[0]->h_fstate.visFwz, cell_stride, mm));
 
 				if (Visc_Diffu)
 					for (size_t mm = 0; mm < sp.size(); mm++)
@@ -1023,6 +1626,18 @@ std::vector<OutVar> XFLUIDS::Output_variables(FlowData &data, std::vector<std::s
 
 void XFLUIDS::Output(sycl::queue &q, OutFmt ctrl, size_t error)
 {
+#if !FLOW_FIELD_OUTPUT
+	(void)q;
+	(void)ctrl;
+	(void)error;
+	static bool warned = false;
+	if (rank == 0 && !warned)
+	{
+		std::cout << "Flow-field output is disabled by FLOW_FIELD_OUTPUT." << std::endl;
+		warned = true;
+	}
+	return;
+#endif
 	// Write time in string timeFormat
 	OutString osr(ctrl.time, rank, ctrl.inter);
 	CopyDataFromDevice(q, error); // only copy when output
@@ -1228,20 +1843,9 @@ void XFLUIDS::Output_svti(std::vector<OutVar> &varout, std::vector<Criterion> &c
 #ifdef USE_MPI
 	file_name = file_name + "_rank_" + osr.rankFormat.str();
 
-	GetSPT_OutRanks(OutRanks, cri);
-	if (nranks > 1)
-	{
-		Ss.mpiTrans->GroupallReduce(&(Ss.BlSz.myMpiPos_x), &(minMpiPos_x), 1, mpiUtils::MpiComm::INT, mpiUtils::MpiComm::MIN, OutRanks, true);
-		Ss.mpiTrans->GroupallReduce(&(Ss.BlSz.myMpiPos_y), &(minMpiPos_y), 1, mpiUtils::MpiComm::INT, mpiUtils::MpiComm::MIN, OutRanks, true);
-		Ss.mpiTrans->GroupallReduce(&(Ss.BlSz.myMpiPos_z), &(minMpiPos_z), 1, mpiUtils::MpiComm::INT, mpiUtils::MpiComm::MIN, OutRanks, true);
-
-		Ss.mpiTrans->GroupallReduce(&(Ss.BlSz.myMpiPos_x), &(maxMpiPos_x), 1, mpiUtils::MpiComm::INT, mpiUtils::MpiComm::MAX, OutRanks, true);
-		Ss.mpiTrans->GroupallReduce(&(Ss.BlSz.myMpiPos_y), &(maxMpiPos_y), 1, mpiUtils::MpiComm::INT, mpiUtils::MpiComm::MAX, OutRanks, true);
-		Ss.mpiTrans->GroupallReduce(&(Ss.BlSz.myMpiPos_z), &(maxMpiPos_z), 1, mpiUtils::MpiComm::INT, mpiUtils::MpiComm::MAX, OutRanks, true);
-
-		if (((minMpiPos_x - 1 == Ss.BlSz.myMpiPos_x) || (maxMpiPos_x + 1 == Ss.BlSz.myMpiPos_x)) && (Ss.BlSz.mx > 4))
-			OutRanks[rank] = rank;
-	}
+	// All ranks output: no criterion filtering, every rank is active
+	for (int i = 0; i < nranks; i++)
+		OutRanks[i] = i;
 #endif
 	file_name += ".vti";
 
@@ -1733,7 +2337,7 @@ void XFLUIDS::Output_cplt(std::vector<OutVar> &varout, OutSlice &pos, OutString 
 			for (int j = CPT.minY; j < CPT.maxY; j++)
 				for (int i = CPT.minX; i < CPT.maxX; i++)
 				{ //&& Ss.OutDirX//&& Ss.OutDirY//&& Ss.OutDirZ
-					int id = Ss.BlSz.Xmax * Ss.BlSz.Ymax * k + Ss.BlSz.Xmax * j + i;
+					const long id = XFLUIDS_MESH_ID(Ss.BlSz.Xmax, Ss.BlSz.Ymax, i, j, k);
 					int pos_x = i + posx, pos_y = j + posy, pos_z = k + posz;
 					OutPoint[0] = (Ss.BlSz.DimX) ? (pos_x)*Ss.BlSz.dx + temx : 0.0;
 					OutPoint[1] = (Ss.BlSz.DimY) ? (pos_y)*Ss.BlSz.dy + temy : 0.0;

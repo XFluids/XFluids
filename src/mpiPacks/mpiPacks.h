@@ -3,6 +3,7 @@
 #include "middle.hpp"
 #include "global_setup.h"
 #include "mpiUtils/MpiCommCart.h"
+#include <chrono>
 
 using namespace mpiUtils;
 
@@ -58,6 +59,14 @@ struct MpiTrans
 	MpiTrans(Block &bl, BConditions const Boundarys[6]);
 	long double AllocMemory(middle::device_t &q, Block &bl, const int N); // might not need to allocate mem as in XFLUIDS
 	void MpiTransBuf(middle::device_t &q, Direction Dir);
+	void MpiTransBufAll(middle::device_t &q
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	                   , double *dir_time = nullptr, double *dir_bytes = nullptr,
+	                   double *face_time = nullptr, double *face_bytes = nullptr,
+	                   double *sync_wait_time = nullptr,
+	                   double *post_sync_wait_time = nullptr
+#endif
+	                   );
 	int MpiAllReduce(int &var, int Option);
 	real_t MpiAllReduce(real_t &var, int Option);
 	void Get_RankGroupX(MPI_Group &group, const int pos);

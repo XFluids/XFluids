@@ -4,6 +4,7 @@
 		"blockSize_y": 8,
 		"blockSize_z": 4,
 		"DtBlockSize": 16,
+		"UseAdvRange":false,
 		"nStepMax": 100000000,
 		"nOutMax": 2500,
 		"OutDAT": 0,
@@ -51,7 +52,7 @@
 	"equations": {
 		"Fluid_Names": [],
 		"Species_Name": [],
-		"Sources_React": true,
+		"Sources_React": false,
 		"if_ODReactionTest": false,
 		"PositivityPreserving": true,
 		"if_overdetermined_eigen": false

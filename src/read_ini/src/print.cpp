@@ -82,6 +82,10 @@ void Setup::print()
     printf("Block size:   bx, by, bz, Dt:         %zu,  %zu,  %zu,  %zu\n", BlSz.dim_block_x, BlSz.dim_block_y, BlSz.dim_block_z, BlSz.BlockSize);
     printf("XYZ dir Domain size:                  %1.3lf x %1.3lf x %1.3lf\n", BlSz.Domain_length, BlSz.Domain_width, BlSz.Domain_height);
     printf("Difference steps: dx, dy, dz:         %lf, %lf, %lf\n", BlSz.dx, BlSz.dy, BlSz.dz);
+    if(ReactSources)
+    {
+        printf("Activate ReactSources \n");
+    }
 
     if (myRank == 0)
         std::cout << "<---------------------------------------------------> \n";

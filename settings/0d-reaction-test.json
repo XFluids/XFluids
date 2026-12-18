@@ -1,0 +1,27 @@
+{
+    "run": {
+        "blockSize_x": 8,
+        "blockSize_y": 8,
+        "blockSize_z": 4,
+        "nStepMax": 1,
+        "nOutMax": 1,
+        "OutInterval": 1,
+        "CFLnumber": 0.6
+    },
+    "mpi": {
+        "mx": 1,
+        "my": 1,
+        "mz": 1,
+        "DeviceSelect": [1, 0, 0]
+    },
+    "equations": {
+        "ReactSources": true,
+        "ODETestRange": [101325.0, 1150.0, 1.0e-5, 0.001, 1.0e-5, 100]
+    },
+    "mesh": {
+        "DOMAIN_Size": [1.0, 1.0, 1.0],
+        "Resolution": [1, 1, 0],
+        "Boundarys": [3, 3, 3, 3, 3, 3]
+    },
+    "init": {}
+}

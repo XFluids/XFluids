@@ -12,10 +12,15 @@ struct Assign
 	~Assign() {};
 	Assign(sycl::range<3> lnd, std::string T = "undefined block");
 	Assign(size_t x, size_t y, size_t z, std::string T = "undefined block");
+	sycl::range<3> reverse_xyz(sycl::range<3> nd);
+	sycl::range<3> reverse_xyz(size_t x, size_t y, size_t z);
 	sycl::range<3> global_nd(sycl::range<3> gnd);
 	sycl::range<3> global_nd(size_t x, size_t y, size_t z);
 	sycl::range<3> global_nd(sycl::range<3> gnd, sycl::range<3> lnd);
 	sycl::range<3> global_nd(size_t x, size_t y, size_t z, sycl::range<3> lnd);
+	sycl::range<3> global_nd_reverse_xyz(sycl::range<3> gnd);
+	sycl::range<3> global_nd_reverse_xyz(size_t x, size_t y, size_t z);
+	sycl::range<3> local_nd_reverse_xyz();
 	Assign Time(float t);
 #if defined(__ACPP_ENABLE_HIP_TARGET__) || (__ACPP_ENABLE_CUDA_TARGET__)
 	dim3 local_blk;

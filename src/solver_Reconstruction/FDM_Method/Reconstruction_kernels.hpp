@@ -17,8 +17,8 @@ extern SYCL_KERNEL void ReconstructFluxX(int i, int j, int k, real_t const dl, M
 	if (k >= Z_inner + Bwidth_Z)
 		return;
 
-	size_t id_l = Xmax * Ymax * k + Xmax * j + i;
-	size_t id_r = Xmax * Ymax * k + Xmax * j + i + 1;
+	long id_l = XFLUIDS_MESH_ID(Xmax, Ymax, i, j, k);
+	long id_r = XFLUIDS_MESH_ID(Xmax, Ymax, i + 1, j, k);
 
 	// preparing some interval value for roe average
 	MARCO_ROE();
@@ -45,7 +45,7 @@ extern SYCL_KERNEL void ReconstructFluxX(int i, int j, int k, real_t const dl, M
 	// 		int _i_1 = i + m, _j_1 = j, _k_1 = k; /* Xmax * Ymax * k + Xmax * j + i + m;*/                                                  
 	// 		int id_local_1 = Xmax * Ymax * (_k_1) + Xmax * (_j_1) + (_i_1);                               
 	// 		/* local lax-friedrichs*/                               
-	// 		eigen_local_max = sycl::max(eigen_local_max, sycl::fabs(eigen_local[Emax * id_local_1 + n]));    
+	// 		eigen_local_max = sycl::max(eigen_local_max, sycl::fabs(eigen_local[(Xmax * Ymax * Zmax) * n + id_local_1]));    
 	// 	}                                                                                                                               
 	// 	artificial_viscosity = Roe_type * eigen_value + LLF_type * eigen_local_max + GLF_type * eigen_block[n];                         
 	// 	for (int m = -3; m <= 4; m++)                                                                                                   
@@ -57,8 +57,8 @@ extern SYCL_KERNEL void ReconstructFluxX(int i, int j, int k, real_t const dl, M
 	// 		ff[m + 3] = _DF(0.0);                                                                                                       
 	// 		for (int n1 = 0; n1 < Emax; n1++)                                                                                           
 	// 		{                                                                                                                           
-	// 			uf[m + 3] = uf[m + 3] + UI[Emax * id_local + n1] * eigen_lr[n1]; 
-	// 			ff[m + 3] = ff[m + 3] + Fl[Emax * id_local + n1] * eigen_lr[n1];                                                        
+	// 			uf[m + 3] = uf[m + 3] + UI[(Xmax * Ymax * Zmax) * n1 + id_local] * eigen_lr[n1]; 
+	// 			ff[m + 3] = ff[m + 3] + Fl[(Xmax * Ymax * Zmax) * n1 + id_local] * eigen_lr[n1];                                                        
 	// 		} /*  for local speed*/                                                                                                     
 	// 		pp[m + 3] = _DF(0.5) * (ff[m + 3] + artificial_viscosity * uf[m + 3]);                                                      
 	// 		mm[m + 3] = _DF(0.5) * (ff[m + 3] - artificial_viscosity * uf[m + 3]);                                                      
@@ -81,7 +81,7 @@ extern SYCL_KERNEL void ReconstructFluxX(int i, int j, int k, real_t const dl, M
 	// 	{                                                                                                                               
 	// 		fluxl += _p[n1][n];                                                                                                         
 	// 	}                                                                                                                               
-	// 	Fwall[Emax * id_l + n] = fluxl;                                                                                                 
+	// 	Fwall[(Xmax * Ymax * Zmax) * n + id_l] = fluxl;                                                                                                 
 	// }
 #endif
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -114,8 +114,8 @@ extern SYCL_KERNEL void ReconstructFluxY(int i, int j, int k, real_t const dl, M
 	if (k >= Z_inner + Bwidth_Z)
 		return;
 
-	size_t id_l = Xmax * Ymax * k + Xmax * j + i;
-	size_t id_r = Xmax * Ymax * k + Xmax * (j + 1) + i;
+	long id_l = XFLUIDS_MESH_ID(Xmax, Ymax, i, j, k);
+	long id_r = XFLUIDS_MESH_ID(Xmax, Ymax, i, j + 1, k);
 
 	// preparing some interval value for roe average
 	MARCO_ROE();
@@ -162,8 +162,8 @@ extern SYCL_KERNEL void ReconstructFluxZ(int i, int j, int k, real_t const dl, M
 	if (k >= Z_inner + Bwidth_Z)
 		return;
 
-	size_t id_l = Xmax * Ymax * k + Xmax * j + i;
-	size_t id_r = Xmax * Ymax * (k + 1) + Xmax * j + i;
+	long id_l = XFLUIDS_MESH_ID(Xmax, Ymax, i, j, k);
+	long id_r = XFLUIDS_MESH_ID(Xmax, Ymax, i, j, k + 1);
 
 	// preparing some interval value for roe average
 	MARCO_ROE();
@@ -207,25 +207,26 @@ extern void UpdateFluidLU(int i, int j, int k, Block bl, real_t *LU, real_t *Flu
 		return;
 	if (k >= bl.Zmax)
 		return;
-	int id = Xmax * Ymax * k + Xmax * j + i;
-	int id_im = Xmax * Ymax * k + Xmax * j + i - 1;
-	int id_jm = Xmax * Ymax * k + Xmax * (j - 1) + i;
-	int id_km = Xmax * Ymax * (k - 1) + Xmax * j + i;
+	const long id = XFLUIDS_MESH_ID(Xmax, Ymax, i, j, k);
+	const long id_im = XFLUIDS_MESH_ID(Xmax, Ymax, i - 1, j, k);
+	const long id_jm = XFLUIDS_MESH_ID(Xmax, Ymax, i, j - 1, k);
+	const long id_km = XFLUIDS_MESH_ID(Xmax, Ymax, i, j, k - 1);
+	const long XYZmaxBlock = bl.XYZmaxBlock;
 
 	for (int n = 0; n < Emax; n++)
 	{
 		real_t LU0 = _DF(0.0);
 
 		if (bl.DimX)
-			LU0 += (FluxFw[Emax * id_im + n] - FluxFw[Emax * id + n]) * bl._dx;
+			LU0 += (FluxFw[XYZmaxBlock * n + id_im] - FluxFw[XYZmaxBlock * n + id]) * bl._dx;
 
 		if (bl.DimY)
-			LU0 += (FluxGw[Emax * id_jm + n] - FluxGw[Emax * id + n]) * bl._dy;
+			LU0 += (FluxGw[XYZmaxBlock * n + id_jm] - FluxGw[XYZmaxBlock * n + id]) * bl._dy;
 
 		if (bl.DimZ)
-			LU0 += (FluxHw[Emax * id_km + n] - FluxHw[Emax * id + n]) * bl._dz;
+			LU0 += (FluxHw[XYZmaxBlock * n + id_km] - FluxHw[XYZmaxBlock * n + id]) * bl._dz;
 
-		LU[Emax * id + n] = LU0;
+		LU[XYZmaxBlock * n + id] = LU0;
 	}
 
 	// real_t de_LU[Emax];

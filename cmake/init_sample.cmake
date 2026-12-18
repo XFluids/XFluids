@@ -209,6 +209,18 @@ ELSEIF(INIT_SAMPLE STREQUAL "3d-under-expanded-jet")
     set(COP "ON")
     set(INI_SAMPLE_PATH "/src/solver_Ini/sample/under-expanded-jet")
     set(INI_FILE "settings/expanded-jet.json")
+
+# // =======================================================
+# #### 0d reaction test
+# // =======================================================
+ELSEIF(INIT_SAMPLE STREQUAL "0d-reaction-test")
+    set(COP "ON")
+    set(Visc "OFF")
+    set(COP_CHEME "ON")
+    set(POSITIVITY_PRESERVING "OFF")
+    set(MIXTURE_MODEL "${ZEROD_REACTION_MODEL}")
+    set(INI_SAMPLE_PATH "/src/test/ZeroDimReaction")
+    set(INI_FILE "settings/0d-reaction-test.json")
 ELSE()
     message(FATAL_ERROR "ini sample isn't given.")
 ENDIF()

@@ -2,17 +2,18 @@
     "run": {
         "blockSize_x": 8,
         "blockSize_y": 8,
-        "blockSize_z": 8,
+        "blockSize_z": 4,
         "DtBlockSize": 8,
+        "UseAdvRange":false,
         "nStepMax": 100000000,
         "nOutMax": 100,
         "OutInterval": 1000000,
         "OutBoundary": 0,
         "CFLnumber": 0.6,
         "OutTimeStamps": [
-            "2.5: {-C=X,Y,0.0;-V=rho,P,T}",
-            "5.0: {-C=X,Y,0.0;-V=rho,P,T}",
-            "10.0: {-C=X,Y,0.0;-V=rho,P,T}"
+            "2.5: {-C=X,Y,Z;-V=rho,P,T}",
+            "5.0: {-C=X,Y,Z;-V=rho,P,T}",
+            "10.0: {-C=X,Y,Z;-V=rho,P,T}"
         ]
     },
     "mpi": {
@@ -31,7 +32,7 @@
         "DOMAIN_Size": [
             10.0,
             10.0,
-            0.0
+            10.0
         ],
         "Resolution": [
             256,

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <iomanip>
+#include <iostream>
 #include <vector>
 #include "Eigen_value.hpp"
 #include "Reconstruction_kernels.hpp"
@@ -11,8 +13,7 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 						 real_t *FluxF, real_t *FluxG, real_t *FluxH, real_t *FluxFw, real_t *FluxGw, real_t *FluxHw,
 						 real_t const Gamma, int const Mtrl_ind, FlowData &fdata,
 						 real_t *eigen_local_x, real_t *eigen_local_y, real_t *eigen_local_z, real_t *eigen_l, real_t *eigen_r,
-						 real_t *uvw_c_max, real_t *eigen_block_x, real_t *eigen_block_y, real_t *eigen_block_z,
-						 real_t *yi_min, real_t *yi_max, real_t *Dim_min, real_t *Dim_max)
+						 real_t *uvw_c_max, real_t *eigen_block_x, real_t *eigen_block_y, real_t *eigen_block_z)
 {
 	MeshSize ms = bl.Ms;
 	real_t *rho = fdata.rho;
@@ -25,13 +26,17 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 	real_t *T = fdata.T;
 
 	std::vector<float> timer_LU;
-	std::chrono::high_resolution_clock::time_point runtime_lu_start, runtime_lu_astart;
+	xfluids_time_point runtime_lu_start = 0.0, runtime_lu_astart = 0.0;
 	float runtime_velDeri = 0.0f, runtime_transport = 0.0f, runtime_updatelu = 0.0f;
 	float runtime_ppx = 0.0f, runtime_ppy = 0.0f, runtime_ppz = 0.0f, runtime_pp = 0.0f;
 	float runtime_viscx = 0.0f, runtime_viscy = 0.0f, runtime_viscz = 0.0f, runtime_visc = 0.0f;
 	float runtime_fluxx = 0.0f, runtime_fluxy = 0.0f, runtime_fluxz = 0.0f, runtime_flux = 0.0f;
 	float runtime_eigenx = 0.0f, runtime_eigeny = 0.0f, runtime_eigenz = 0.0f, runtime_eigen = 0.0f;
 	float runtime_geigenx = 0.0f, runtime_geigeny = 0.0f, runtime_geigenz = 0.0f, runtime_geigen = 0.0f;
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	float runtime_mpi_compute_sync = 0.0f;
+	float runtime_mpi_reduce = 0.0f;
+#endif
 
 	auto global_ndrange_max = range<3>(bl.Xmax, bl.Ymax, bl.Zmax);
 	auto local_ndrange = range<3>(bl.dim_block_x, bl.dim_block_y, bl.dim_block_z);
@@ -41,7 +46,7 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 
 	Assign temk(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "GetLocalEigen");
 	{ // get local eigen
-		runtime_lu_astart = std::chrono::high_resolution_clock::now();
+		runtime_lu_astart = XFluidsTimerNow();
 		if (bl.DimX)
 		{
 			// #ifdef DEBUG
@@ -51,18 +56,18 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 			// proceed at x directiom and get F-flux terms at node wall
 
 			q.submit([&](sycl::handler &h) {																					   //
-				h.parallel_for(sycl::nd_range<3>(temk.global_nd(global_ndrange_max), temk.local_nd), [=](sycl::nd_item<3> index) { //
-					int i = index.get_global_id(0);
+				h.parallel_for(sycl::nd_range<3>(temk.global_nd_reverse_xyz(global_ndrange_max), temk.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+					int i = index.get_global_id(2);
 					int j = index.get_global_id(1);
-					int k = index.get_global_id(2);
+					int k = index.get_global_id(0);
 					GetLocalEigen(i, j, k, ms, _DF(1.0), _DF(0.0), _DF(0.0), eigen_local_x, u, v, w, c);
 				});
 			});
 		}
 #if __SYNC_TIMER_
 		q.wait();
-		runtime_eigenx = OutThisTime(runtime_lu_astart);
-		runtime_lu_start = std::chrono::high_resolution_clock::now();
+		runtime_eigenx = static_cast<float>(XFluidsTimerElapsed(runtime_lu_astart));
+		runtime_lu_start = XFluidsTimerNow();
 #endif // end __SYNC_TIMER_
 		if (bl.DimY)
 		{
@@ -73,18 +78,18 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 			// proceed at y directiom and get G-flux terms at node wall
 
 			q.submit([&](sycl::handler &h) {																					   //
-				h.parallel_for(sycl::nd_range<3>(temk.global_nd(global_ndrange_max), temk.local_nd), [=](sycl::nd_item<3> index) { //
-					int i = index.get_global_id(0);
+				h.parallel_for(sycl::nd_range<3>(temk.global_nd_reverse_xyz(global_ndrange_max), temk.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+					int i = index.get_global_id(2);
 					int j = index.get_global_id(1);
-					int k = index.get_global_id(2);
+					int k = index.get_global_id(0);
 					GetLocalEigen(i, j, k, ms, _DF(0.0), _DF(1.0), _DF(0.0), eigen_local_y, u, v, w, c);
 				});
 			});
 		}
 #if __SYNC_TIMER_
 		q.wait();
-		runtime_eigeny = OutThisTime(runtime_lu_start);
-		runtime_lu_start = std::chrono::high_resolution_clock::now();
+		runtime_eigeny = static_cast<float>(XFluidsTimerElapsed(runtime_lu_start));
+		runtime_lu_start = XFluidsTimerNow();
 #endif // end __SYNC_TIMER_
 		if (bl.DimZ)
 		{
@@ -95,10 +100,10 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 			// proceed at y directiom and get G-flux terms at node wall
 
 			q.submit([&](sycl::handler &h) {																					   //
-				h.parallel_for(sycl::nd_range<3>(temk.global_nd(global_ndrange_max), temk.local_nd), [=](sycl::nd_item<3> index) { //
-					int i = index.get_global_id(0);
+				h.parallel_for(sycl::nd_range<3>(temk.global_nd_reverse_xyz(global_ndrange_max), temk.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+					int i = index.get_global_id(2);
 					int j = index.get_global_id(1);
-					int k = index.get_global_id(2);
+					int k = index.get_global_id(0);
 					GetLocalEigen(i, j, k, ms, _DF(0.0), _DF(0.0), _DF(1.0), eigen_local_z, u, v, w, c);
 				});
 			});
@@ -106,14 +111,18 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 	}
 	q.wait();
 #if __SYNC_TIMER_
-	runtime_eigenz = OutThisTime(runtime_lu_start);
+	runtime_eigenz = static_cast<float>(XFluidsTimerElapsed(runtime_lu_start));
 #endif
-	runtime_eigen = OutThisTime(runtime_lu_astart);
+	runtime_eigen = static_cast<float>(XFluidsTimerElapsed(runtime_lu_astart));
 	if (Setup::adv_push)
 		Setup::adv_nd[Setup::adv_id].push_back(temk.Time(runtime_eigen));
 
-	{ // get global LF eigen
-		runtime_lu_astart = std::chrono::high_resolution_clock::now();
+#if 3 == Artificial_type
+	{ // get global LF eigen, only needed by GLF artificial viscosity
+		runtime_lu_astart = XFluidsTimerNow();
+		q.memset(eigen_block_x, 0, Emax * sizeof(real_t));
+		q.memset(eigen_block_y, 0, Emax * sizeof(real_t));
+		q.memset(eigen_block_z, 0, Emax * sizeof(real_t));
 		if (bl.DimX)
 			for (size_t nn = 0; nn < Emax; nn++)
 			{
@@ -123,15 +132,16 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 						int i = index.get_global_id(0);
 						int j = index.get_global_id(1);
 						int k = index.get_global_id(2);
-						int id = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i;
-						temp_max_eigen.combine(sycl::fabs(eigen_local_x[Emax * id + nn]));
+						const long id = XFLUIDS_MESH_ID(bl.Xmax, bl.Ymax, i, j, k);
+						const long meshSize = bl.XYZmaxBlock;
+						temp_max_eigen.combine(sycl::fabs(eigen_local_x[meshSize * nn + id]));
 					});
 				});
 			}
 #if __SYNC_TIMER_
 		q.wait();
-		runtime_geigenx = OutThisTime(runtime_lu_astart);
-		runtime_lu_start = std::chrono::high_resolution_clock::now();
+		runtime_geigenx = static_cast<float>(XFluidsTimerElapsed(runtime_lu_astart));
+		runtime_lu_start = XFluidsTimerNow();
 #endif // end __SYNC_TIMER_
 		if (bl.DimY)
 			for (size_t nn = 0; nn < Emax; nn++)
@@ -142,15 +152,16 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 						int i = index.get_global_id(0);
 						int j = index.get_global_id(1);
 						int k = index.get_global_id(2);
-						int id = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i;
-						temp_max_eigen.combine(sycl::fabs(eigen_local_y[Emax * id + nn]));
+						const long id = XFLUIDS_MESH_ID(bl.Xmax, bl.Ymax, i, j, k);
+						const long meshSize = bl.XYZmaxBlock;
+						temp_max_eigen.combine(sycl::fabs(eigen_local_y[meshSize * nn + id]));
 					});
 				});
 			}
 #if __SYNC_TIMER_
 		q.wait();
-		runtime_geigeny = OutThisTime(runtime_lu_start);
-		runtime_lu_start = std::chrono::high_resolution_clock::now();
+		runtime_geigeny = static_cast<float>(XFluidsTimerElapsed(runtime_lu_start));
+		runtime_lu_start = XFluidsTimerNow();
 #endif // end __SYNC_TIMER_
 		if (bl.DimZ)
 			for (size_t nn = 0; nn < Emax; nn++)
@@ -161,62 +172,76 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 						int i = index.get_global_id(0);
 						int j = index.get_global_id(1);
 						int k = index.get_global_id(2);
-						int id = bl.Xmax * bl.Ymax * k + bl.Xmax * j + i;
-						temp_max_eigen.combine(sycl::fabs(eigen_local_z[Emax * id + nn]));
+						const long id = XFLUIDS_MESH_ID(bl.Xmax, bl.Ymax, i, j, k);
+						const long meshSize = bl.XYZmaxBlock;
+						temp_max_eigen.combine(sycl::fabs(eigen_local_z[meshSize * nn + id]));
 					});
 				});
 			}
 		q.wait();
 #if __SYNC_TIMER_
-		runtime_geigenz = OutThisTime(runtime_lu_start);
+		runtime_geigenz = static_cast<float>(XFluidsTimerElapsed(runtime_lu_start));
 #endif // end __SYNC_TIMER_
 #ifdef USE_MPI
-		runtime_lu_start = std::chrono::high_resolution_clock::now();
-		if (bl.DimX)
+#if MPI_TIMING_DETAIL
+		double mpi_reduce_sync_start = MPI_Wtime();
+#endif
+		setup.mpiTrans->communicator->synchronize();
+#if MPI_TIMING_DETAIL
+		runtime_mpi_compute_sync += static_cast<float>(MPI_Wtime() - mpi_reduce_sync_start);
+#endif
+		runtime_lu_start = XFluidsTimerNow();
+		{
+			real_t reduced_x[Emax], reduced_y[Emax], reduced_z[Emax];
+#if MPI_TIMING_DETAIL
+			double mpi_reduce_start = MPI_Wtime();
+#endif
+			setup.mpiTrans->communicator->allReduce(eigen_block_x, reduced_x, Emax,
+			                                        setup.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
+			setup.mpiTrans->communicator->allReduce(eigen_block_y, reduced_y, Emax,
+			                                        setup.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
+			setup.mpiTrans->communicator->allReduce(eigen_block_z, reduced_z, Emax,
+			                                        setup.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
+#if MPI_TIMING_DETAIL
+			double reduce_elapsed = MPI_Wtime() - mpi_reduce_start;
+			runtime_mpi_reduce += static_cast<float>(reduce_elapsed);
+#endif
 			for (size_t nn = 0; nn < Emax; nn++)
 			{
-				real_t mpi_eigen_block_x = _DF(0.0);
-				setup.mpiTrans->communicator->synchronize();
-				setup.mpiTrans->communicator->allReduce(&(eigen_block_x[nn]), &(mpi_eigen_block_x), 1, setup.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
-				setup.mpiTrans->communicator->synchronize();
-				eigen_block_x[nn] = mpi_eigen_block_x;
+				eigen_block_x[nn] = reduced_x[nn];
+				eigen_block_y[nn] = reduced_y[nn];
+				eigen_block_z[nn] = reduced_z[nn];
 			}
-#if __SYNC_TIMER_
-		runtime_geigenx += OutThisTime(runtime_lu_start);
-		runtime_lu_start = std::chrono::high_resolution_clock::now();
-#endif // end __SYNC_TIMER_
-		if (bl.DimY)
-			for (size_t nn = 0; nn < Emax; nn++)
+
+#if MPI_TIMING_DETAIL && MPI_COMPUTELU_REDUCE_DETAIL
+			static int reduce_detail_print_count = 0;
+			if (setup.mpiTrans->nProcs > 1 && reduce_detail_print_count < 12)
 			{
-				real_t mpi_eigen_block_y = _DF(0.0);
-				setup.mpiTrans->communicator->synchronize();
-				setup.mpiTrans->communicator->allReduce(&(eigen_block_y[nn]), &(mpi_eigen_block_y), 1, setup.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
-				setup.mpiTrans->communicator->synchronize();
-				eigen_block_y[nn] = mpi_eigen_block_y;
+				double reduce_elapsed_max = 0.0;
+				setup.mpiTrans->communicator->allReduce(&reduce_elapsed, &reduce_elapsed_max, 1,
+				                                        mpiUtils::MpiComm::DOUBLE, mpiUtils::MpiComm::MAX);
+				if (setup.mpiTrans->myRank == 0)
+				{
+					std::cout << "ComputeLU eigen allReduce detail #" << reduce_detail_print_count
+					          << ": local_rank0 XYZ=" << std::setw(10) << std::setprecision(6) << reduce_elapsed
+					          << "s | rank_max XYZ=" << std::setw(10) << std::setprecision(6) << reduce_elapsed_max
+					          << "s\n";
+				}
+				++reduce_detail_print_count;
 			}
+#endif
+		}
 #if __SYNC_TIMER_
-		runtime_geigeny += OutThisTime(runtime_lu_start);
-		runtime_lu_start = std::chrono::high_resolution_clock::now();
-#endif // end __SYNC_TIMER_
-		if (bl.DimZ)
-			for (size_t nn = 0; nn < Emax; nn++)
-			{
-				real_t mpi_eigen_block_z = _DF(0.0);
-				setup.mpiTrans->communicator->synchronize();
-				setup.mpiTrans->communicator->allReduce(&(eigen_block_z[nn]), &(mpi_eigen_block_z), 1, setup.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
-				setup.mpiTrans->communicator->synchronize();
-				eigen_block_z[nn] = mpi_eigen_block_z;
-			}
-#if __SYNC_TIMER_
-		runtime_geigenz += OutThisTime(runtime_lu_start);
+		runtime_geigenx += static_cast<float>(XFluidsTimerElapsed(runtime_lu_start));
 #endif // end __SYNC_TIMER_
 #endif // end MPI
-		runtime_geigen = OutThisTime(runtime_lu_astart);
+		runtime_geigen = static_cast<float>(XFluidsTimerElapsed(runtime_lu_astart));
 	}
+#endif
 
 	{ // // Reconstruction Physical Fluxes
+		runtime_lu_astart = XFluidsTimerNow();
 		Assign temfwx(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "GetWallFluxX");
-		runtime_lu_astart = std::chrono::high_resolution_clock::now();
 		if (bl.DimX)
 		{
 #if __VENDOR_SUBMIT__
@@ -226,10 +251,10 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 																									fdata.b3x, fdata.c2x, fdata.zix, p, rho, u, v, w, fdata.y, T, H, eigen_block_x);
 #else
 			q.submit([&](sycl::handler &h) {																						 //
-				h.parallel_for(sycl::nd_range<3>(temfwx.global_nd(global_ndrange_x), temfwx.local_nd), [=](sycl::nd_item<3> index) { //
-					int i = index.get_global_id(0) + ms.Bwidth_X - 1;
+				h.parallel_for(sycl::nd_range<3>(temfwx.global_nd_reverse_xyz(global_ndrange_x), temfwx.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+					int i = index.get_global_id(2) + ms.Bwidth_X - 1;
 					int j = index.get_global_id(1) + ms.Bwidth_Y;
-					int k = index.get_global_id(2) + ms.Bwidth_Z;
+					int k = index.get_global_id(0) + ms.Bwidth_Z;
 					ReconstructFluxX(i, j, k, bl.dx, ms, thermal, UI, FluxF, FluxFw, eigen_local_x, eigen_l, eigen_r,
 									 fdata.b1x, fdata.b3x, fdata.c2x, fdata.zix, p, rho, u, v, w, fdata.y, T, H, eigen_block_x);
 				});
@@ -244,10 +269,10 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 #else
 			q.wait();
 #endif
-			runtime_fluxx = OutThisTime(runtime_lu_astart);
+			runtime_fluxx = static_cast<float>(XFluidsTimerElapsed(runtime_lu_astart));
 			if (Setup::adv_push)
 				Setup::adv_nd[Setup::adv_id].push_back(temfwx.Time(runtime_fluxx));
-			runtime_lu_start = std::chrono::high_resolution_clock::now();
+			runtime_lu_start = XFluidsTimerNow();
 		}
 
 		Assign temfwy(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "GetWallFluxY");
@@ -260,10 +285,10 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 																									fdata.b3y, fdata.c2y, fdata.ziy, p, rho, u, v, w, fdata.y, T, H, eigen_block_y);
 #else
 			q.submit([&](sycl::handler &h) {																						 //
-				h.parallel_for(sycl::nd_range<3>(temfwy.global_nd(global_ndrange_y), temfwy.local_nd), [=](sycl::nd_item<3> index) { //
-					int i = index.get_global_id(0) + ms.Bwidth_X;
+				h.parallel_for(sycl::nd_range<3>(temfwy.global_nd_reverse_xyz(global_ndrange_y), temfwy.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+					int i = index.get_global_id(2) + ms.Bwidth_X;
 					int j = index.get_global_id(1) + ms.Bwidth_Y - 1;
-					int k = index.get_global_id(2) + ms.Bwidth_Z;
+					int k = index.get_global_id(0) + ms.Bwidth_Z;
 					ReconstructFluxY(i, j, k, bl.dy, ms, thermal, UI, FluxG, FluxGw, eigen_local_y, eigen_l, eigen_r,
 									 fdata.b1y, fdata.b3y, fdata.c2y, fdata.ziy, p, rho, u, v, w, fdata.y, T, H, eigen_block_y);
 				});
@@ -278,10 +303,10 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 #else
 			q.wait();
 #endif
-			runtime_fluxy = OutThisTime(runtime_lu_start);
+			runtime_fluxy = static_cast<float>(XFluidsTimerElapsed(runtime_lu_start));
 			if (Setup::adv_push)
 				Setup::adv_nd[Setup::adv_id].push_back(temfwy.Time(runtime_fluxy));
-			runtime_lu_start = std::chrono::high_resolution_clock::now();
+			runtime_lu_start = XFluidsTimerNow();
 		}
 
 		Assign temfwz(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "GetWallFluxZ");
@@ -294,10 +319,10 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 																									fdata.b3z, fdata.c2z, fdata.ziz, p, rho, u, v, w, fdata.y, T, H, eigen_block_z);
 #else
 			q.submit([&](sycl::handler &h) {																						 //
-				h.parallel_for(sycl::nd_range<3>(temfwz.global_nd(global_ndrange_z), temfwz.local_nd), [=](sycl::nd_item<3> index) { //
-					int i = index.get_global_id(0) + ms.Bwidth_X;
+				h.parallel_for(sycl::nd_range<3>(temfwz.global_nd_reverse_xyz(global_ndrange_z), temfwz.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+					int i = index.get_global_id(2) + ms.Bwidth_X;
 					int j = index.get_global_id(1) + ms.Bwidth_Y;
-					int k = index.get_global_id(2) + ms.Bwidth_Z - 1;
+					int k = index.get_global_id(0) + ms.Bwidth_Z - 1;
 					ReconstructFluxZ(i, j, k, bl.dz, ms, thermal, UI, FluxH, FluxHw, eigen_local_z, eigen_l, eigen_r,
 									 fdata.b1z, fdata.b3z, fdata.c2z, fdata.ziz, p, rho, u, v, w, fdata.y, T, H, eigen_block_z);
 				});
@@ -312,12 +337,12 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 #endif
 		if (Setup::adv_push || __SYNC_TIMER_)
 		{
-			runtime_fluxz = OutThisTime(runtime_lu_start);
+			runtime_fluxz = static_cast<float>(XFluidsTimerElapsed(runtime_lu_start));
 			if (Setup::adv_push)
 				Setup::adv_nd[Setup::adv_id].push_back(temfwz.Time(runtime_fluxz));
 		}
 	}
-	runtime_flux = OutThisTime(runtime_lu_astart);
+	runtime_flux = static_cast<float>(XFluidsTimerElapsed(runtime_lu_astart));
 
 	// 	// 	int cellsize = bl.Xmax * bl.Ymax * bl.Zmax * sizeof(real_t) * NUM_SPECIES;
 	// 	// 	q.memcpy(fdata.preFwx, FluxFw, cellsize);
@@ -337,14 +362,14 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 			epsilon[ii] = _DF(0.0);							  // Ini epsilon for y1-yN(N species)
 
 		Assign temppx(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "PositivityPreservingKernelX");
-		runtime_lu_astart = std::chrono::high_resolution_clock::now();
+		runtime_lu_astart = XFluidsTimerNow();
 		if (bl.DimX)
 		{																											 // sycl::stream error_out(1024 * 1024, 1024, h);
 			q.submit([&](sycl::handler &h) {																		 //
-				h.parallel_for(sycl::nd_range<3>(global_ndrange_inner, local_ndrange), [=](sycl::nd_item<3> index) { //
-					int i = index.get_global_id(0) + ms.Bwidth_X;
+				h.parallel_for(sycl::nd_range<3>(temppx.global_nd_reverse_xyz(global_ndrange_inner), temppx.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+					int i = index.get_global_id(2) + ms.Bwidth_X;
 					int j = index.get_global_id(1) + ms.Bwidth_Y;
-					int k = index.get_global_id(2) + ms.Bwidth_Z;
+					int k = index.get_global_id(0) + ms.Bwidth_Z;
 					int id_l = (ms.Xmax * ms.Ymax * k + ms.Xmax * j + i);
 					int id_r = (ms.Xmax * ms.Ymax * k + ms.Xmax * j + i + 1);
 					PositivityPreservingKernel(i, j, k, id_l, id_r, ms, thermal, UI, FluxF, FluxFw, T, lambda_x0, lambda_x, epsilon);
@@ -355,20 +380,20 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 		if (Setup::adv_push || __SYNC_TIMER_)
 		{
 			q.wait();
-			runtime_ppx = OutThisTime(runtime_lu_astart);
+			runtime_ppx = static_cast<float>(XFluidsTimerElapsed(runtime_lu_astart));
 			if (Setup::adv_push)
 				Setup::adv_nd[Setup::adv_id].push_back(temppx.Time(runtime_ppx));
-			runtime_lu_start = std::chrono::high_resolution_clock::now();
+			runtime_lu_start = XFluidsTimerNow();
 		}
 
 		Assign temppy(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "PositivityPreservingKernelY");
 		if (bl.DimY)
 		{																											 // sycl::stream error_out(1024 * 1024, 1024, h);
 			q.submit([&](sycl::handler &h) {																		 //
-				h.parallel_for(sycl::nd_range<3>(global_ndrange_inner, local_ndrange), [=](sycl::nd_item<3> index) { //
-					int i = index.get_global_id(0) + ms.Bwidth_X;
+				h.parallel_for(sycl::nd_range<3>(temppy.global_nd_reverse_xyz(global_ndrange_inner), temppy.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+					int i = index.get_global_id(2) + ms.Bwidth_X;
 					int j = index.get_global_id(1) + ms.Bwidth_Y;
-					int k = index.get_global_id(2) + ms.Bwidth_Z;
+					int k = index.get_global_id(0) + ms.Bwidth_Z;
 					int id_l = (ms.Xmax * ms.Ymax * k + ms.Xmax * j + i);
 					int id_r = (ms.Xmax * ms.Ymax * k + ms.Xmax * (j + 1) + i);
 					PositivityPreservingKernel(i, j, k, id_l, id_r, ms, thermal, UI, FluxG, FluxGw, T, lambda_y0, lambda_y, epsilon);
@@ -379,20 +404,20 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 		if (Setup::adv_push || __SYNC_TIMER_)
 		{
 			q.wait();
-			runtime_ppy = OutThisTime(runtime_lu_start);
+			runtime_ppy = static_cast<float>(XFluidsTimerElapsed(runtime_lu_start));
 			if (Setup::adv_push)
 				Setup::adv_nd[Setup::adv_id].push_back(temppy.Time(runtime_ppy));
-			runtime_lu_start = std::chrono::high_resolution_clock::now();
+			runtime_lu_start = XFluidsTimerNow();
 		}
 
 		Assign temppz(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "PositivityPreservingKernelZ");
 		if (bl.DimZ)
 		{
 			q.submit([&](sycl::handler &h) {																		 //
-				h.parallel_for(sycl::nd_range<3>(global_ndrange_inner, local_ndrange), [=](sycl::nd_item<3> index) { //
-					int i = index.get_global_id(0) + ms.Bwidth_X;
+				h.parallel_for(sycl::nd_range<3>(temppz.global_nd_reverse_xyz(global_ndrange_inner), temppz.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+					int i = index.get_global_id(2) + ms.Bwidth_X;
 					int j = index.get_global_id(1) + ms.Bwidth_Y;
-					int k = index.get_global_id(2) + ms.Bwidth_Z;
+					int k = index.get_global_id(0) + ms.Bwidth_Z;
 					int id_l = (ms.Xmax * ms.Ymax * k + ms.Xmax * j + i);
 					int id_r = (ms.Xmax * ms.Ymax * (k + 1) + ms.Xmax * j + i);
 					PositivityPreservingKernel(i, j, k, id_l, id_r, ms, thermal, UI, FluxH, FluxHw, T, lambda_z0, lambda_z, epsilon);
@@ -402,11 +427,11 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 		q.wait();
 		if (Setup::adv_push || __SYNC_TIMER_)
 		{
-			runtime_ppz = OutThisTime(runtime_lu_start);
+			runtime_ppz = static_cast<float>(XFluidsTimerElapsed(runtime_lu_start));
 			if (Setup::adv_push)
 				Setup::adv_nd[Setup::adv_id].push_back(temppz.Time(runtime_ppz));
 		}
-		runtime_pp = OutThisTime(runtime_lu_astart);
+		runtime_pp = static_cast<float>(XFluidsTimerElapsed(runtime_lu_astart));
 	}
 
 	// 	// 	q.wait();
@@ -418,14 +443,14 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 
 	/**
 	 * NOTE: calculate and add viscous wall Flux to physical convection Flux
-	 * Viscous LU including physical visc(切应力),Visc_Heat transfer(传热), mass Diffusion(质量扩散)
+	 * Viscous LU including physical visc(?????,Visc_Heat transfer(???), mass Diffusion(??????)
 	 * Physical Visc must be included, Visc_Heat is alternative, Visc_Diffu depends on compent
 	 */
 	if (Visc)
 	{
-		runtime_lu_astart = std::chrono::high_resolution_clock::now();
+		runtime_lu_astart = XFluidsTimerNow();
 		GetCellCenterDerivative(q, bl, fdata, BCs); // get Vortex
-		runtime_velDeri = OutThisTime(runtime_lu_astart);
+		runtime_velDeri = static_cast<float>(XFluidsTimerElapsed(runtime_lu_astart));
 
 		real_t *va = fdata.viscosity_aver;
 		real_t *tca = fdata.thermal_conduct_aver;
@@ -433,7 +458,7 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 		real_t *hi = fdata.hi;
 
 		Assign temcoeff(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "Gettransport_coeff_aver");
-		runtime_lu_astart = std::chrono::high_resolution_clock::now();
+		runtime_lu_astart = XFluidsTimerNow();
 #if __VENDOR_SUBMIT__
 		CheckGPUErrors(vendorSetDevice(setup.DeviceSelect[2]));
 		static bool dummv = (GetKernelAttributes((const void *)Gettransport_coeff_averVendorWrapper, "Gettransport_coeff_averVendorWrapper"), true); // call only once
@@ -441,80 +466,50 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 		CheckGPUErrors(vendorDeviceSynchronize());
 #else
 		q.submit([&](sycl::handler &h) {																								//
-			 h.parallel_for(sycl::nd_range<3>(temcoeff.global_nd(global_ndrange_max), temcoeff.local_nd), [=](sycl::nd_item<3> index) { //
-				 int i = index.get_global_id(0);
+			 h.parallel_for(sycl::nd_range<3>(temcoeff.global_nd_reverse_xyz(global_ndrange_max), temcoeff.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+				 int i = index.get_global_id(2);
 				 int j = index.get_global_id(1);
-				 int k = index.get_global_id(2);
+				 int k = index.get_global_id(0);
 				 Gettransport_coeff_aver(i, j, k, bl, thermal, va, tca, Da, fdata.y, hi, rho, p, T, fdata.Ertemp1, fdata.Ertemp2);
 			 });
 		 })
 			.wait();
 #endif
-		runtime_transport = OutThisTime(runtime_lu_astart);
+		runtime_transport = static_cast<float>(XFluidsTimerElapsed(runtime_lu_astart));
 		if (Setup::adv_push)
 			Setup::adv_nd[Setup::adv_id].push_back(temcoeff.Time(runtime_transport));
 
-		// // get visc robust limiter
-		if (Visc_Diffu)
-		{
-			for (size_t nn = 0; nn < NUM_SPECIES; nn++)
-			{
-				yi_min[nn] = _DF(0.0), yi_max[nn] = _DF(0.0);
-				Dim_min[nn] = _DF(0.0), Dim_max[nn] = _DF(0.0);
-				auto Yi_min = sycl_reduction_min(yi_min[nn]);
-				auto Yi_max = sycl_reduction_max(yi_max[nn]);
-				auto Dkm_min = sycl_reduction_min(Dim_min[nn]);
-				auto Dkm_max = sycl_reduction_max(Dim_max[nn]);
+		// // // get visc robust limiter
+		// if (Visc_Diffu)
+		// {
+		// 	runtime_lu_astart = XFluidsTimerNow();
 
-				Assign temDim(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "GetYiDimMaxMin[" + std::to_string(nn) + "]");
-				runtime_lu_astart = std::chrono::high_resolution_clock::now();
-				q.submit([&](sycl::handler &h) { //
-					 h.parallel_for(sycl::nd_range<3>(global_ndrange_inner, local_ndrange), Yi_min, Yi_max, Dkm_min, Dkm_max,
-									[=](nd_item<3> index, auto &temp_Ymin, auto &temp_Ymax, auto &temp_Dmin, auto &temp_Dmax) { //
-										int i = index.get_global_id(0) + ms.Bwidth_X;
-										int j = index.get_global_id(1) + ms.Bwidth_Y;
-										int k = index.get_global_id(2) + ms.Bwidth_Z;
-										int id = ms.Xmax * ms.Ymax * k + ms.Xmax * j + i;
-										real_t *yi = &(fdata.y[NUM_SPECIES * id]);
-										temp_Ymin.combine(yi[nn]), temp_Ymax.combine(yi[nn]);
-										// real_t *Dkm = &(Da[NUM_SPECIES * id]);
-										// temp_Dmin.combine(Dkm[nn]), temp_Dmax.combine(Dkm[nn]);
-										//
-									});
-				 })
-					.wait();
-				if (Setup::adv_push)
-					Setup::adv_nd[Setup::adv_id].push_back(temDim.Time(OutThisTime(runtime_lu_astart)));
-
-#ifdef USE_MPI
-				real_t mpi_Ymin = _DF(0.0), mpi_Ymax = _DF(0.0), mpi_Dmin = _DF(0.0), mpi_Dmax = _DF(0.0);
-				setup.mpiTrans->communicator->synchronize();
-				setup.mpiTrans->communicator->allReduce(&(yi_min[nn]), &(mpi_Ymin), 1, setup.mpiTrans->data_type, mpiUtils::MpiComm::MIN);
-				setup.mpiTrans->communicator->allReduce(&(yi_max[nn]), &(mpi_Ymax), 1, setup.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
-				// setup.mpiTrans->communicator->allReduce(&(Dim_min[nn]), &(mpi_Dmin), 1, setup.mpiTrans->data_type, mpiUtils::MpiComm::MIN);
-				// setup.mpiTrans->communicator->allReduce(&(Dim_max[nn]), &(mpi_Dmax), 1, setup.mpiTrans->data_type, mpiUtils::MpiComm::MAX);
-				setup.mpiTrans->communicator->synchronize();
-				yi_min[nn] = sycl::max(mpi_Ymin, _DF(0.0)), yi_max[nn] = sycl::min(mpi_Ymax, _DF(1.0));
-				Dim_min[nn] = _DF(1.0), Dim_max[nn] = _DF(1.0); // Dim_min[nn] = mpi_Dmin, Dim_max[nn] = mpi_Dmax;
-#endif															// end USE_MPI
-				yi_max[nn] -= yi_min[nn];
-				yi_max[nn] *= setup.BlSz.Yil_limiter;				// // yil limiter
-				Dim_max[nn] *= setup.BlSz.Dim_limiter * yi_max[nn]; // // Diffu_limiter=Yil_limiter*Dim_limiter
-			}
-		}
+		// 	// Phase 2: Single wait for all species reduction kernels
+		// 	q.wait();
+		// 	if (Setup::adv_push)
+		// 	{
+		// 		float batch_time = static_cast<float>(XFluidsTimerElapsed(runtime_lu_astart));
+		// 		// Update the last pushed adv_nd entry with the actual batch time
+		// 		for (size_t nn = 0; nn < NUM_SPECIES; nn++)
+		// 		{
+		// 			size_t idx = Setup::adv_nd[Setup::adv_id].size() - NUM_SPECIES + nn;
+		// 			Setup::adv_nd[Setup::adv_id][idx].time = batch_time / NUM_SPECIES;
+		// 		}
+		// 	}
+		// }
 
 		// // calculate viscous Fluxes
 		Assign temvFwx(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "GetWallViscousFluxX");
-		runtime_lu_astart = std::chrono::high_resolution_clock::now();
+		runtime_lu_astart = XFluidsTimerNow();
 		if (bl.DimX)
 		{
 			q.submit([&](sycl::handler &h) {																									   //
-				h.parallel_for(sycl::nd_range<3>(temvFwx.global_nd(global_ndrange_x, local_ndrange), local_ndrange), [=](sycl::nd_item<3> index) { //
-					int i = index.get_global_id(0) + bl.Bwidth_X - 1;
+				h.parallel_for(sycl::nd_range<3>(temvFwx.global_nd_reverse_xyz(global_ndrange_x), temvFwx.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+					int i = index.get_global_id(2) + bl.Bwidth_X - 1;
 					int j = index.get_global_id(1) + bl.Bwidth_Y;
-					int k = index.get_global_id(2) + bl.Bwidth_Z;
+					int k = index.get_global_id(0) + bl.Bwidth_Z;
 					GetWallViscousFluxX(i, j, k, bl, FluxFw, va, tca, Da, T, rho, hi, fdata.y, u, v, w, fdata.Vde,
-										yi_max, Dim_max, fdata.visFwx, fdata.Dim_wallx, fdata.hi_wallx, fdata.Yi_wallx, fdata.Yil_wallx);
+										fdata.visFwx, fdata.Dim_wallx, fdata.hi_wallx, fdata.Yi_wallx, fdata.Yil_wallx);
 				});
 			}); //.wait()
 		}
@@ -522,22 +517,22 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 		if (Setup::adv_push || __SYNC_TIMER_)
 		{
 			q.wait();
-			runtime_viscx = OutThisTime(runtime_lu_astart);
+			runtime_viscx = static_cast<float>(XFluidsTimerElapsed(runtime_lu_astart));
 			if (Setup::adv_push)
 				Setup::adv_nd[Setup::adv_id].push_back(temvFwx.Time(runtime_viscx));
-			runtime_lu_start = std::chrono::high_resolution_clock::now();
+			runtime_lu_start = XFluidsTimerNow();
 		}
 
 		Assign temvFwy(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "GetWallViscousFluxY");
 		if (bl.DimY)
 		{
 			q.submit([&](sycl::handler &h) {																									   //
-				h.parallel_for(sycl::nd_range<3>(temvFwy.global_nd(global_ndrange_y, local_ndrange), local_ndrange), [=](sycl::nd_item<3> index) { //
-					int i = index.get_global_id(0) + bl.Bwidth_X;
+				h.parallel_for(sycl::nd_range<3>(temvFwy.global_nd_reverse_xyz(global_ndrange_y), temvFwy.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+					int i = index.get_global_id(2) + bl.Bwidth_X;
 					int j = index.get_global_id(1) + bl.Bwidth_Y - 1;
-					int k = index.get_global_id(2) + bl.Bwidth_Z;
+					int k = index.get_global_id(0) + bl.Bwidth_Z;
 					GetWallViscousFluxY(i, j, k, bl, FluxGw, va, tca, Da, T, rho, hi, fdata.y, u, v, w, fdata.Vde,
-										yi_max, Dim_max, fdata.visFwy, fdata.Dim_wally, fdata.hi_wally, fdata.Yi_wally, fdata.Yil_wally);
+										fdata.visFwy, fdata.Dim_wally, fdata.hi_wally, fdata.Yi_wally, fdata.Yil_wally);
 				});
 			}); //.wait()
 		}
@@ -545,47 +540,47 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 		if (Setup::adv_push || __SYNC_TIMER_)
 		{
 			q.wait();
-			runtime_viscy = OutThisTime(runtime_lu_start);
+			runtime_viscy = static_cast<float>(XFluidsTimerElapsed(runtime_lu_start));
 			if (Setup::adv_push)
 				Setup::adv_nd[Setup::adv_id].push_back(temvFwy.Time(runtime_viscy));
-			runtime_lu_start = std::chrono::high_resolution_clock::now();
+			runtime_lu_start = XFluidsTimerNow();
 		}
 
 		Assign temvFwz(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "GetWallViscousFluxZ");
 		if (bl.DimZ)
 		{
 			q.submit([&](sycl::handler &h) {																									   //
-				h.parallel_for(sycl::nd_range<3>(temvFwz.global_nd(global_ndrange_z, local_ndrange), local_ndrange), [=](sycl::nd_item<3> index) { //
-					int i = index.get_global_id(0) + bl.Bwidth_X;
+				h.parallel_for(sycl::nd_range<3>(temvFwz.global_nd_reverse_xyz(global_ndrange_z), temvFwz.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+					int i = index.get_global_id(2) + bl.Bwidth_X;
 					int j = index.get_global_id(1) + bl.Bwidth_Y;
-					int k = index.get_global_id(2) + bl.Bwidth_Z - 1;
+					int k = index.get_global_id(0) + bl.Bwidth_Z - 1;
 					GetWallViscousFluxZ(i, j, k, bl, FluxHw, va, tca, Da, T, rho, hi, fdata.y, u, v, w, fdata.Vde,
-										yi_max, Dim_max, fdata.visFwz, fdata.Dim_wallz, fdata.hi_wallz, fdata.Yi_wallz, fdata.Yil_wallz);
+										fdata.visFwz, fdata.Dim_wallz, fdata.hi_wallz, fdata.Yi_wallz, fdata.Yil_wallz);
 				});
 			}); //.wait()
 		}
 		q.wait();
 		if (Setup::adv_push || __SYNC_TIMER_)
 		{
-			runtime_viscz = OutThisTime(runtime_lu_start);
+			runtime_viscz = static_cast<float>(XFluidsTimerElapsed(runtime_lu_start));
 			if (Setup::adv_push)
 				Setup::adv_nd[Setup::adv_id].push_back(temvFwz.Time(runtime_viscz));
 		}
-		runtime_visc = OutThisTime(runtime_lu_astart);
+		runtime_visc = static_cast<float>(XFluidsTimerElapsed(runtime_lu_astart));
 	}
 
 	Assign temulu(Setup::adv_nd[Setup::adv_id][Setup::sbm_id++].local_nd, "UpdateFluidLU");
-	runtime_lu_start = std::chrono::high_resolution_clock::now();
+	runtime_lu_start = XFluidsTimerNow();
 	q.submit([&](sycl::handler &h) {																							  //
-		 h.parallel_for(sycl::nd_range<3>(temulu.global_nd(global_ndrange_inner), temulu.local_nd), [=](sycl::nd_item<3> index) { //
-			 int i = index.get_global_id(0) + bl.Bwidth_X;
+		 h.parallel_for(sycl::nd_range<3>(temulu.global_nd_reverse_xyz(global_ndrange_inner), temulu.local_nd_reverse_xyz()), [=](sycl::nd_item<3> index) { //
+			 int i = index.get_global_id(2) + bl.Bwidth_X;
 			 int j = index.get_global_id(1) + bl.Bwidth_Y;
-			 int k = index.get_global_id(2) + bl.Bwidth_Z;
+			 int k = index.get_global_id(0) + bl.Bwidth_Z;
 			 UpdateFluidLU(i, j, k, bl, LU, FluxFw, FluxGw, FluxHw);
 		 });
 	 })
 		.wait();
-	runtime_updatelu = OutThisTime(runtime_lu_start);
+	runtime_updatelu = static_cast<float>(XFluidsTimerElapsed(runtime_lu_start));
 	if (Setup::adv_push)
 		Setup::adv_nd[Setup::adv_id].push_back(temulu.Time(runtime_updatelu));
 
@@ -612,6 +607,10 @@ std::vector<float> GetLU(sycl::queue &q, Setup &setup, Block bl, BConditions BCs
 	timer_LU.push_back(runtime_viscz);
 	timer_LU.push_back(runtime_visc);
 	timer_LU.push_back(runtime_updatelu);
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	timer_LU.push_back(runtime_mpi_compute_sync);
+	timer_LU.push_back(runtime_mpi_reduce);
+#endif
 
 	return timer_LU;
 }

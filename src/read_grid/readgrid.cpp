@@ -67,7 +67,7 @@ bool Gridread::ReadGridBlock(Block &bl)
     }
     bl.X_inner = Xmax - 1, bl.Y_inner = Ymax - 1, bl.Z_inner = Zmax - 1;
     LRef = bl.LRef;
-    bytes = Xmax * Ymax * Zmax * sizeof(real_t);
+    bytes = static_cast<long>(Xmax) * static_cast<long>(Ymax) * static_cast<long>(Zmax) * sizeof(real_t);
     volume_cell = static_cast<real_t *>(std::malloc(bytes));
     fArea_I = static_cast<real_t *>(std::malloc(bytes * vector_num));
     fArea_J = static_cast<real_t *>(std::malloc(bytes * vector_num));

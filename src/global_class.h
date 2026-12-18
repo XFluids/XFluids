@@ -18,14 +18,23 @@ class Fluid
     std::string file_name;
 
 public:
-    long double MemMbSize, MPIMbSize;
-    float MPI_trans_time, MPI_BCs_time;
-    int error_patched_times, rank, nranks, SBIOutIter;
+	long double MemMbSize, MPIMbSize;
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+	float MPI_trans_time, MPI_trans_sync_wait_time, MPI_BCs_time;
+	double MPI_trans_bytes;
+	double mpi_sendrecv_calls;
+	double mpi_dir_time[3], mpi_dir_bytes[3];
+	double mpi_face_time[6], mpi_face_bytes[6];
+	float mpi_time_getdt_sync_wait, mpi_time_getdt_allreduce;
+	float mpi_time_bc_sendrecv, mpi_time_bc_pre_sendrecv_sync_wait;
+	float mpi_time_bc_pair_phase_sync_wait, mpi_time_bc_post_sendrecv_sync_wait;
+	float mpi_time_fluid_misc_reduce, mpi_time_fluid_misc_sync;
+#endif
+	int error_patched_times, rank, nranks, SBIOutIter;
 
     real_t *d_U, *d_U1, *d_LU, *h_U, *h_U1, *h_LU, *Ubak;
     real_t *d_FluxF, *d_FluxG, *d_FluxH, *d_wallFluxF, *d_wallFluxG, *d_wallFluxH;
 
-    real_t *yi_min, *yi_max, *Dim_min, *Dim_max;
     real_t *eigen_block_x, *eigen_block_y, *eigen_block_z;
     real_t *uvw_c_max, *theta, *sigma, *pVar_max, *interface_point;
     real_t *d_eigen_local_x, *d_eigen_local_y, *d_eigen_local_z, *d_eigen_l, *d_eigen_r;
@@ -40,6 +49,7 @@ public:
     void initialize(int n);
     void InitialU(sycl::queue &q);
     void AllocateFluidMemory(sycl::queue &q);
+    void ResetRuntimeTimers();
     bool EstimateFluidNAN(sycl::queue &q, int flag);
     std::vector<float> ComputeFluidLU(sycl::queue &q, int flag);
     void UpdateFluidURK3(sycl::queue &q, int flag, real_t const dt);
@@ -64,9 +74,26 @@ public:
     real_t dt, physicalTime;
     int Iteration, rank, nranks;
     float duration, duration_backup;
-    float MPI_trans_time, MPI_BCs_time;
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+    float MPI_trans_time, MPI_trans_sync_wait_time, MPI_BCs_time;
+#endif
     float runtime_boundary, runtime_updatestates, runtime_getdt;
     float runtime_computelu, runtime_updateu, runtime_estimatenan, runtime_rea;
+    float runtime_output_files;
+    // Per-module pure computation (total minus MPI)
+    float runtime_pure_bc, runtime_pure_updatestates, runtime_pure_computelu;
+    float runtime_pure_updateu, runtime_pure_getdt, runtime_pure_rea;
+#if defined(USE_MPI) && MPI_TIMING_DETAIL
+    float mpi_time_getdt_sync_wait, mpi_time_getdt_allreduce;
+    float mpi_time_bc_sendrecv, mpi_time_bc_pre_sendrecv_sync_wait;
+    float mpi_time_bc_pair_phase_sync_wait, mpi_time_bc_post_sendrecv_sync_wait;
+    float mpi_time_computelu_sync_wait, mpi_time_computelu_allreduce;
+    float mpi_time_updatestates_bocast_reduce;
+    float mpi_time_fluid_misc_reduce, mpi_time_fluid_misc_sync;
+    float mpi_time_end_summary_collective, mpi_time_end_summary_sync;
+    double mpi_sendrecv_bytes, mpi_sendrecv_calls;
+#endif
+    xfluids_time_point timer_start;
 
     OutFmt OutAtThis;
     BConditions *d_BCs; // boundary condition indicators
@@ -85,6 +112,7 @@ public:
     virtual ~XFLUIDS();
     // Memory manage
     void AllocateMemory(sycl::queue &q);
+    void ResetRuntimeTimers();
     void CopyDataFromDevice(sycl::queue &q, bool error);
     // Functionity
     void CopyToU(sycl::queue &q);
@@ -97,7 +125,7 @@ public:
     void Evolution(sycl::queue &q);
     void InitialCondition(sycl::queue &q);
     real_t ComputeTimeStep(sycl::queue &q);
-    void BoundaryCondition(sycl::queue &q, int flag = 0);
+    void BoundaryCondition(sycl::queue &q, int flag = 0, const char *rk_label = "");
     bool UpdateStates(sycl::queue &q, int flag = 0, const real_t Time = 0, const int Step = 0, std::string RkStep = "_Ini");
     bool SinglePhaseSolverRK3rd(sycl::queue &q, int rank, int Step, real_t physicalTime);
     bool RungeKuttaSP3rd(sycl::queue &q, int rank, int Step, real_t Time, int flag);

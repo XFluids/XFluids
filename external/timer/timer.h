@@ -1,5 +1,5 @@
 #pragma once
 
-#include <chrono>
+#include "../../src/include/global_setup.h"
 
-extern float OutThisTime(std::chrono::high_resolution_clock::time_point start_time);
+extern float OutThisTime(xfluids_time_point start_time);

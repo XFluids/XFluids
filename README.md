@@ -22,6 +22,16 @@
 
 XFluids is a parallelized SYstem-wide Compute Language (SYCL) C++ solver for large-scale high-resolution simulations of compressible multi-component reacting flows. It is developed by [Prof. Shucheng Pan&#39;s](https://teacher.nwpu.edu.cn/span.html) group at the School of Aeronautics, Northwestern Polytechnical University.
 
+## Large-scale parallel performance on scaleX
+
+This branch provides the XFluids implementation used for the strong and weak scaling tests on scaleX.
+
+XFluids achieved **90.21% weak scaling efficiency on 65,536 DCUs** and **58.58% strong scaling efficiency on 32,768 DCUs**.
+
+<p align="center">
+    <img src="docs/Figs/图片1.png" alt="XFluids strong and weak scaling efficiency on scaleX" width="80%">
+</p>
+
 ## Developers
 
 - Jinlong Li (ljl66623@mail.nwpu.edu.cn)

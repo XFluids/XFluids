@@ -59,48 +59,48 @@ extern void InitialUFKernel(int i, int j, int k, Block bl, MaterialProperty mate
 
     c[id] = sycl::sqrt(p[id] / rho[id] * NCOP_Gamma);
     // initial U[0]-U[3]
-    U[Emax * id + 0] = rho[id];
-    U[Emax * id + 1] = rho[id] * u[id];
-    U[Emax * id + 2] = rho[id] * v[id];
-    U[Emax * id + 3] = rho[id] * w[id];
-    U[Emax * id + 4] = p[id] / (NCOP_Gamma - _DF(1.0)) + _DF(0.5) * rho[id] * (u[id] * u[id] + v[id] * v[id] + w[id] * w[id]);
+    U[(Xmax * Ymax * Zmax) * 0 + id] = rho[id];
+    U[(Xmax * Ymax * Zmax) * 1 + id] = rho[id] * u[id];
+    U[(Xmax * Ymax * Zmax) * 2 + id] = rho[id] * v[id];
+    U[(Xmax * Ymax * Zmax) * 3 + id] = rho[id] * w[id];
+    U[(Xmax * Ymax * Zmax) * 4 + id] = p[id] / (NCOP_Gamma - _DF(1.0)) + _DF(0.5) * rho[id] * (u[id] * u[id] + v[id] * v[id] + w[id] * w[id]);
 
     // initial flux terms F, G, H
-    FluxF[Emax * id + 0] = U[Emax * id + 1];
-    FluxF[Emax * id + 1] = U[Emax * id + 1] * u[id] + p[id];
-    FluxF[Emax * id + 2] = U[Emax * id + 1] * v[id];
-    FluxF[Emax * id + 3] = U[Emax * id + 1] * w[id];
-    FluxF[Emax * id + 4] = (U[Emax * id + 4] + p[id]) * u[id];
+    FluxF[(Xmax * Ymax * Zmax) * 0 + id] = U[(Xmax * Ymax * Zmax) * 1 + id];
+    FluxF[(Xmax * Ymax * Zmax) * 1 + id] = U[(Xmax * Ymax * Zmax) * 1 + id] * u[id] + p[id];
+    FluxF[(Xmax * Ymax * Zmax) * 2 + id] = U[(Xmax * Ymax * Zmax) * 1 + id] * v[id];
+    FluxF[(Xmax * Ymax * Zmax) * 3 + id] = U[(Xmax * Ymax * Zmax) * 1 + id] * w[id];
+    FluxF[(Xmax * Ymax * Zmax) * 4 + id] = (U[(Xmax * Ymax * Zmax) * 4 + id] + p[id]) * u[id];
 
-    FluxG[Emax * id + 0] = U[Emax * id + 2];
-    FluxG[Emax * id + 1] = U[Emax * id + 2] * u[id];
-    FluxG[Emax * id + 2] = U[Emax * id + 2] * v[id] + p[id];
-    FluxG[Emax * id + 3] = U[Emax * id + 2] * w[id];
-    FluxG[Emax * id + 4] = (U[Emax * id + 4] + p[id]) * v[id];
+    FluxG[(Xmax * Ymax * Zmax) * 0 + id] = U[(Xmax * Ymax * Zmax) * 2 + id];
+    FluxG[(Xmax * Ymax * Zmax) * 1 + id] = U[(Xmax * Ymax * Zmax) * 2 + id] * u[id];
+    FluxG[(Xmax * Ymax * Zmax) * 2 + id] = U[(Xmax * Ymax * Zmax) * 2 + id] * v[id] + p[id];
+    FluxG[(Xmax * Ymax * Zmax) * 3 + id] = U[(Xmax * Ymax * Zmax) * 2 + id] * w[id];
+    FluxG[(Xmax * Ymax * Zmax) * 4 + id] = (U[(Xmax * Ymax * Zmax) * 4 + id] + p[id]) * v[id];
 
-    FluxH[Emax * id + 0] = U[Emax * id + 3];
-    FluxH[Emax * id + 1] = U[Emax * id + 3] * u[id];
-    FluxH[Emax * id + 2] = U[Emax * id + 3] * v[id];
-    FluxH[Emax * id + 3] = U[Emax * id + 3] * w[id] + p[id];
-    FluxH[Emax * id + 4] = (U[Emax * id + 4] + p[id]) * w[id];
+    FluxH[(Xmax * Ymax * Zmax) * 0 + id] = U[(Xmax * Ymax * Zmax) * 3 + id];
+    FluxH[(Xmax * Ymax * Zmax) * 1 + id] = U[(Xmax * Ymax * Zmax) * 3 + id] * u[id];
+    FluxH[(Xmax * Ymax * Zmax) * 2 + id] = U[(Xmax * Ymax * Zmax) * 3 + id] * v[id];
+    FluxH[(Xmax * Ymax * Zmax) * 3 + id] = U[(Xmax * Ymax * Zmax) * 3 + id] * w[id] + p[id];
+    FluxH[(Xmax * Ymax * Zmax) * 4 + id] = (U[(Xmax * Ymax * Zmax) * 4 + id] + p[id]) * w[id];
 
 #ifdef COP
     for (size_t ii = 5; ii < Emax; ii++)
     { // equations of species
-        U[Emax * id + ii] = rho[id] * yi[ii - 5];
-        FluxF[Emax * id + ii] = rho[id] * u[id] * yi[ii - 5];
-        FluxG[Emax * id + ii] = rho[id] * v[id] * yi[ii - 5];
-        FluxH[Emax * id + ii] = rho[id] * w[id] * yi[ii - 5];
+        U[(Xmax * Ymax * Zmax) * ii + id] = rho[id] * yi[ii - 5];
+        FluxF[(Xmax * Ymax * Zmax) * ii + id] = rho[id] * u[id] * yi[ii - 5];
+        FluxG[(Xmax * Ymax * Zmax) * ii + id] = rho[id] * v[id] * yi[ii - 5];
+        FluxH[(Xmax * Ymax * Zmax) * ii + id] = rho[id] * w[id] * yi[ii - 5];
     }
 #endif // end COP
 
     // give intial value for the interval matrixes
     for (int n = 0; n < Emax; n++)
     {
-        LU[Emax * id + n] = _DF(0.0);         // incremental of one time step
-        U1[Emax * id + n] = U[Emax * id + n]; // intermediate conwervatives
-        FluxFw[Emax * id + n] = _DF(0.0);     // numerical flux F
-        FluxGw[Emax * id + n] = _DF(0.0);     // numerical flux G
-        FluxHw[Emax * id + n] = _DF(0.0);     // numerical flux H
+        LU[(Xmax * Ymax * Zmax) * n + id] = _DF(0.0);         // incremental of one time step
+        U1[(Xmax * Ymax * Zmax) * n + id] = U[(Xmax * Ymax * Zmax) * n + id]; // intermediate conwervatives
+        FluxFw[(Xmax * Ymax * Zmax) * n + id] = _DF(0.0);     // numerical flux F
+        FluxGw[(Xmax * Ymax * Zmax) * n + id] = _DF(0.0);     // numerical flux G
+        FluxHw[(Xmax * Ymax * Zmax) * n + id] = _DF(0.0);     // numerical flux H
     }
 }

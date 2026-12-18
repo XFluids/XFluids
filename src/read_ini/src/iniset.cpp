@@ -1,6 +1,35 @@
 #include <unistd.h>
+#include <cstdlib>
+#include <limits>
 #include "../setupini.h"
 #include "../../solver_Ini/Mixing_device.h"
+
+namespace
+{
+std::vector<int> deviceMapFromEnv()
+{
+    const char *map = std::getenv("XFLUIDS_DEVICE_MAP");
+    if (map && map[0] != '\0')
+        return Stringsplit<int>(std::string(map));
+    return {};
+}
+
+bool hasSingleVisibleDevice()
+{
+    const char *envNames[] = {"HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES"};
+    for (const char *name : envNames)
+    {
+        const char *value = std::getenv(name);
+        if (value && value[0] != '\0')
+        {
+            std::vector<std::string> devices = Stringsplit(std::string(value));
+            if (devices.size() == 1 && !devices[0].empty())
+                return true;
+        }
+    }
+    return false;
+}
+}
 
 // =======================================================
 // // // Initialize struct member using json value
@@ -150,10 +179,61 @@ void Setup::ReWrite()
     std::vector<int> devapa = apa.match<int>("-dev");
     if (!std::empty(devapa))
         DeviceSelect = devapa;
+    if (DeviceSelect.size() < 3 || DeviceSelect[0] <= 0)
+    {
+        std::cerr << "Error: -dev/DeviceSelect must be count,platform_id,device_id and count must be positive." << std::endl;
+        exit(EXIT_FAILURE);
+    }
+
+    std::vector<int> devmap = apa.match<int>("-devmap");
+    if (std::empty(devmap))
+        devmap = deviceMapFromEnv();
+    std::vector<std::string> devrank = apa.match("-devrank");
+    bool useWorldRankForDevice = false;
+    if (!std::empty(devrank))
+    {
+        if (0 == devrank[0].compare("world"))
+            useWorldRankForDevice = true;
+        else if (0 != devrank[0].compare("local"))
+        {
+            std::cerr << "Error: -devrank must be local or world." << std::endl;
+            exit(EXIT_FAILURE);
+        }
+    }
+    int deviceRank = useWorldRankForDevice ? myRank : localRank;
 #if defined(__ACPP__)
-    DeviceSelect[2] += myRank % DeviceSelect[0];
+    if (!std::empty(devmap))
+    {
+        int mappedDevice = devmap[deviceRank % static_cast<int>(devmap.size())];
+        if (mappedDevice < 0)
+        {
+            std::cerr << "Error: -devmap/XFLUIDS_DEVICE_MAP entries must be non-negative device ids." << std::endl;
+            exit(EXIT_FAILURE);
+        }
+        DeviceSelect[0] = static_cast<int>(devmap.size());
+        DeviceSelect[2] = mappedDevice;
+    }
+    else if (hasSingleVisibleDevice())
+    {
+        DeviceSelect[0] = 1;
+        DeviceSelect[2] = 0;
+    }
+    else
+        DeviceSelect[2] += deviceRank % DeviceSelect[0];
 #else  // for oneAPI
-    DeviceSelect[1] += myRank % DeviceSelect[0];
+    if (!std::empty(devmap))
+    {
+        int mappedPlatform = devmap[deviceRank % static_cast<int>(devmap.size())];
+        if (mappedPlatform < 0)
+        {
+            std::cerr << "Error: -devmap/XFLUIDS_DEVICE_MAP entries must be non-negative platform ids." << std::endl;
+            exit(EXIT_FAILURE);
+        }
+        DeviceSelect[0] = static_cast<int>(devmap.size());
+        DeviceSelect[1] = mappedPlatform;
+    }
+    else
+        DeviceSelect[1] += deviceRank % DeviceSelect[0];
 #endif // end
 
     // // adaptive range assignment init
@@ -307,6 +387,19 @@ void Setup::init()
     BlSz.Domain_length = BlSz.DimX ? BlSz.Domain_length : 1.0;
     BlSz.Domain_width = BlSz.DimY ? BlSz.Domain_width : 1.0;
     BlSz.Domain_height = BlSz.DimZ ? BlSz.Domain_height : 1.0;
+    // 维度开启但域长设置为0(一般是json文件中写死的)会导致后续计算除以0错误，因此在此处进行检查
+    if ((BlSz.DimX && BlSz.Domain_length <= _DF(0.0)) ||
+        (BlSz.DimY && BlSz.Domain_width <= _DF(0.0)) ||
+        (BlSz.DimZ && BlSz.Domain_height <= _DF(0.0)))
+    {
+        std::cout << "Error: enabled computational dimension has non-positive DOMAIN_Size. "
+                  << "Please reset mesh.DOMAIN_Size in jsong file or override it with -domain." << std::endl;
+        std::cout << "       DimX, DimY, DimZ = "
+                  << BlSz.DimX << ", " << BlSz.DimY << ", " << BlSz.DimZ << std::endl;
+        std::cout << "       DOMAIN_Size     = "
+                  << BlSz.Domain_length << ", " << BlSz.Domain_width << ", " << BlSz.Domain_height << std::endl;
+        exit(EXIT_FAILURE);
+    }
 
     BlSz.Domain_xmax = BlSz.Domain_xmin + BlSz.Domain_length;
     BlSz.Domain_ymax = BlSz.Domain_ymin + BlSz.Domain_width;
@@ -342,7 +435,17 @@ void Setup::init()
     ini.C = C_json * BlSz.mx * BlSz.X_inner;
 
     // // DataBytes set
-    bytes = BlSz.Xmax * BlSz.Ymax * BlSz.Zmax * sizeof(real_t), cellbytes = Emax * bytes;
+    const long mesh_cells = static_cast<long>(BlSz.Xmax) *
+                            static_cast<long>(BlSz.Ymax) *
+                            static_cast<long>(BlSz.Zmax);
+    if (mesh_cells > static_cast<long>(std::numeric_limits<int>::max()))
+    {
+        std::cout << "Error: local mesh has more cells than 32-bit indexing supports: "
+                  << mesh_cells << std::endl;
+        exit(EXIT_FAILURE);
+    }
+    bytes = mesh_cells * sizeof(real_t);
+    cellbytes = static_cast<long>(Emax) * bytes;
 
     // // solving system
     BlSz.num_species = NUM_SPECIES;
@@ -366,4 +469,7 @@ void Setup::init()
     BlSz.Ms.Bwidth_X = BlSz.Bwidth_X, BlSz.Ms.X_inner = BlSz.X_inner, BlSz.Ms.Xmax = BlSz.Xmax;
     BlSz.Ms.Bwidth_Y = BlSz.Bwidth_Y, BlSz.Ms.Y_inner = BlSz.Y_inner, BlSz.Ms.Ymax = BlSz.Ymax;
     BlSz.Ms.Bwidth_Z = BlSz.Bwidth_Z, BlSz.Ms.Z_inner = BlSz.Z_inner, BlSz.Ms.Zmax = BlSz.Zmax;
+
+    BlSz.Ms.XYZmaxBlock = XFLUIDS_MESH_CELLS(BlSz.Ms.Xmax, BlSz.Ms.Ymax, BlSz.Ms.Zmax);
+    BlSz.XYZmaxBlock = BlSz.Ms.XYZmaxBlock;
 } // Setup::init

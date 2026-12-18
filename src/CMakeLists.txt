@@ -78,3 +78,8 @@ IF(USE_MPI)
     mpiPacks
   )
 ENDIF()
+
+# // == Test targets =======================================
+IF(INIT_SAMPLE STREQUAL "0d-reaction-test")
+	add_subdirectory(test/ZeroDimReaction)
+ENDIF()
