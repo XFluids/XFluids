@@ -1,6 +1,6 @@
 <p align="center">
     <a href="https://github.com/XFluids/XFluids">
-        <img src="https://github.com/user-attachments/assets/29c0f7a6-1412-4cbe-9181-299349695014" width="200">
+        <img src="docs/Figs/XFluids.png" alt="XFluids" width="200">
     </a>
     <br>
     <a href="https://github.com/XFluids/XFluids/pulls">
@@ -46,7 +46,8 @@ This branch provides the configuration for reproducing the two-dimensional react
 - Yixuan Lian
 
 ## References
-If you use XFluids for academic aplications, please cite our paper.(https://doi.org/10.1016/j.cpc.2026.110095)
+
+If you use XFluids in your research, please cite our [Computer Physics Communications paper](https://doi.org/10.1016/j.cpc.2026.110095).
 
 ## Features
 - Support CPU, GPU (integrated & discrete), and FPGA without porting the code
@@ -55,7 +56,12 @@ If you use XFluids for academic aplications, please cite our paper.(https://doi.
 - High portability, productivity, and performace
 - GPU-aware MPI
 - Highly optimized kernels & device functions for multicomponent flows and chemical reaction 
+- Support ultra-large-scale parallel simulation
 - ongoing work: sharp-interface method, curvilinear mesh, turbulence models ...
+
+<p align="center">
+    <img src="docs/Figs/scaling.png" alt="XFluids weak and strong scaling efficiency" width="80%">
+</p>
 
 ## Supported GPUs
 The following GPUs have been tested:
@@ -223,15 +229,19 @@ NOTE: Output data format is controlled by the value of "OutDAT", "OutVTI" in .js
 - use `paraview` to open `*.pvti` files for MPI visualization(1D visualization is not allowed, using paraview for 2/3D visualization is recommended);
 
 ## Cite XFluids
-```
-@misc{li2024xfluids,
-      title={XFluids: A unified cross-architecture heterogeneous reacting flows simulation solver and its applications for multi-component shock-bubble interactions}, 
-      author={Jinlong Li and Shucheng Pan},
-      year={2024},
-      eprint={2403.05910},
-      archivePrefix={arXiv}
+
+```bibtex
+@article{li2026xfluids,
+  author  = {Li, Jinlong and Zhang, Renfei and Lian, Yixuan and Pan, Shucheng},
+  title   = {{XFluids}: A unified cross-architecture high performance heterogeneous reacting flows simulation solver},
+  journal = {Computer Physics Communications},
+  volume  = {323},
+  pages   = {110095},
+  year    = {2026},
+  doi     = {10.1016/j.cpc.2026.110095}
 }
 ```
+
 ## Acknowledgments
 
 XFluids has received financial support from the following fundings:
