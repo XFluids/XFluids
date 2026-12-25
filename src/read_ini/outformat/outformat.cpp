@@ -98,6 +98,10 @@ void OutFmt::Initialize_V(Block &Bl, std::vector<std::string> sp, FlowData &h_da
 				out_vars.push_back(OutVar("c", h_data.c));
 			if ((add_var || 0 == _V[ii].compare("Gamma")) && h_data.gamma)
 				out_vars.push_back(OutVar("g", h_data.gamma));
+			if ((add_var || 0 == _V[ii].compare("phi")) && h_data.phi)
+				out_vars.push_back(OutVar("phi", h_data.phi));
+			if ((add_var || 0 == _V[ii].compare("chi")) && h_data.chi)
+				out_vars.push_back(OutVar("chi", h_data.chi));
 			if ((add_var || 0 == _V[ii].compare("vorticity")) && Visc)
 			{
 				out_vars.push_back(OutVar("vorticity", h_data.vx));

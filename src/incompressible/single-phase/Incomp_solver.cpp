@@ -38,12 +38,20 @@ IncompSolver::IncompSolver(Setup &setup)
     nranks_ = 1;
 #endif
     ReadParamsFromJson();
+    mp_ = std::make_unique<MultiphaseSolver>(Ss_);
+    if (mp_->Enabled())
+    {
+        prm_.rho0 = mp_->Rho0();
+        prm_.rho_avr = mp_->RhoAvr();
+    }
 }
 
 IncompSolver::~IncompSolver()
 {
     if (!allocated_)
         return;
+
+    mp_.reset();
 
     auto safe_free = [&](real_t *&ptr) {
         if (ptr)
@@ -73,6 +81,9 @@ IncompSolver::~IncompSolver()
 #endif
 
     safe_free(s_red_);
+    safe_free(d_wcc_);
+    safe_free(d_vcc_);
+    safe_free(d_ucc_);
     safe_free(d_.surfx);
     safe_free(d_.surfy);
     safe_free(d_.surfz);
@@ -291,6 +302,17 @@ void IncompSolver::AllocateMemory(sycl::queue &q)
     alloc_zero(d_.rho_v);
     alloc_zero(d_.rho_w);
 
+    if (mp_ && mp_->Enabled())
+    {
+        alloc_zero(d_.surfx);
+        alloc_zero(d_.surfy);
+        alloc_zero(d_.surfz);
+        alloc_zero(d_ucc_);
+        alloc_zero(d_vcc_);
+        alloc_zero(d_wcc_);
+        mp_->AllocateMemory(q);
+    }
+
     s_red_ = sycl::malloc_shared<real_t>(4, q);
     for (int i = 0; i < 4; ++i)
         s_red_[i] = _DF(0.0);
@@ -360,6 +382,14 @@ void IncompSolver::InitialCondition(sycl::queue &q)
     BoundaryConditionP(q, d_.p_old);
     BoundaryConditionScalar(q, d_.rho);
     BoundaryConditionScalar(q, d_.miu);
+
+    if (mp_ && mp_->Enabled())
+    {
+        auto bc_sc = [this](sycl::queue &qq, real_t *f) { this->BoundaryConditionScalar(qq, f); };
+        mp_->InitialCondition(q, bc_sc, d_.rho, d_.miu, d_.rho_u, d_.rho_v, d_.rho_w);
+        prm_.rho0 = mp_->Rho0();
+        prm_.rho_avr = mp_->RhoAvr();
+    }
 }
 
 void IncompSolver::ExchangeHaloAxis(sycl::queue &q, Direction dir, int ncomp,
@@ -824,12 +854,22 @@ real_t IncompSolver::ComputeTimeStep(sycl::queue &q, int iter, real_t dt_prev)
         inv_h2 += _DF(2.0) * bl._dy * bl._dy;
     if (bl.DimZ)
         inv_h2 += _DF(2.0) * bl._dz * bl._dz;
-    real_t nu_max = (prm_.miu1 / prm_.rho0) * prm_.visc;
+    real_t nu_max = (mp_ && mp_->Enabled() ? mp_->MaxNuRatio() : (prm_.miu1 / prm_.rho0)) * prm_.visc;
     real_t speed_visc = nu_max * inv_h2;
+
+    real_t speed_surf = _DF(0.0);
+    if (mp_ && mp_->Enabled() && mp_->MaxInvWe() > _DF(0.0))
+    {
+        real_t curv_max = (bl.DimX && bl.DimY && bl.DimZ) ? (_DF(2.0) / bl.dl) : (_DF(1.0) / bl.dl);
+        speed_surf = std::sqrt(double(curv_max * mp_->MaxInvWe()) / (double(prm_.rho0) * double(bl.dl) * double(bl.dl)));
+    }
+    real_t speed_grav = (prm_.iFr > _DF(0.0)) ? std::sqrt(double(prm_.iFr) / double(bl.dl)) : _DF(0.0);
 
     real_t dt_visc = (speed_visc > _DF(1.0e-14)) ? (_DF(0.4) / speed_visc) : prm_.dt_max;
     real_t dt_conv = (cfl_rate > _DF(1.0e-12)) ? (prm_.cfl_max / cfl_rate) : prm_.dt_max;
-    real_t dt_new = std::min({prm_.dt_max, dt_visc, dt_conv});
+    real_t dt_cap = (speed_surf > _DF(1.0e-14)) ? (_DF(0.35) / speed_surf) : prm_.dt_max;
+    real_t dt_grav = (speed_grav > _DF(1.0e-14)) ? (_DF(0.4) / speed_grav) : prm_.dt_max;
+    real_t dt_new = std::min({prm_.dt_max, dt_visc, dt_conv, dt_cap, dt_grav});
     dt_new = std::max(prm_.dt_min, dt_new);
 
     if (iter > 1 && dt_prev > _DF(0.0))
@@ -838,16 +878,58 @@ real_t IncompSolver::ComputeTimeStep(sycl::queue &q, int iter, real_t dt_prev)
     return dt_new;
 }
 
-void IncompSolver::Step(sycl::queue &q, int iter, real_t dt, real_t dt_old, real_t /*time*/)
+void IncompSolver::Step(sycl::queue &q, int iter, real_t dt, real_t dt_old, real_t time)
 {
     Block bl = bl_;
-    IncompParams prm = prm_;
     IncompFlowData fd = d_;
 
     auto l_rng = sycl::range<3>(bl.dim_block_x, bl.dim_block_y, bl.dim_block_z);
     auto g_inner = sycl::range<3>(round_up_sz(bl.X_inner, l_rng[0]),
                                   round_up_sz(bl.Y_inner, l_rng[1]),
                                   round_up_sz(bl.Z_inner, l_rng[2]));
+
+    // =========================================================================
+    // 0. Multiphase Level-Set / HRLS Advection, Reinit & Mass Correction
+    //    (Matches ConservICLS main.f90 order: LS -> NS)
+    // =========================================================================
+    auto bc_sc = [this](sycl::queue &qq, real_t *f) { this->BoundaryConditionScalar(qq, f); };
+    if (mp_ && mp_->Enabled())
+    {
+        if (!mp_->SolveNS())
+        {
+            mp_->SetAnalyticVelocity(q, time - _DF(0.5) * dt, d_ucc_, d_vcc_, d_wcc_);
+            mp_->StepLevelSet(q, iter, dt, time, bc_sc,
+                              d_ucc_, d_vcc_, d_wcc_,
+                              fd.rho, fd.miu, fd.rho_u, fd.rho_v, fd.rho_w);
+            prm_.rho_avr = mp_->RhoAvr();
+            n_steps_done_++;
+            return;
+        }
+        else
+        {
+            real_t *ucc = d_ucc_, *vcc = d_vcc_, *wcc = d_wcc_;
+            q.submit([&](sycl::handler &h) {
+                 h.parallel_for(sycl::nd_range<3>(g_inner, l_rng), [=](sycl::nd_item<3> idx) {
+                     int i = int(idx.get_global_id(0)) + bl.Bwidth_X;
+                     int j = int(idx.get_global_id(1)) + bl.Bwidth_Y;
+                     int k = int(idx.get_global_id(2)) + bl.Bwidth_Z;
+                     if (i >= bl.X_inner + bl.Bwidth_X || j >= bl.Y_inner + bl.Bwidth_Y || k >= bl.Z_inner + bl.Bwidth_Z)
+                         return;
+                     int id = incomp_idx(i, j, k, bl.Xmax, bl.Ymax);
+                     ucc[id] = bl.DimX ? _DF(0.5) * (fd.u[id] + fd.u[incomp_idx(i - 1, j, k, bl.Xmax, bl.Ymax)]) : _DF(0.0);
+                     vcc[id] = bl.DimY ? _DF(0.5) * (fd.v[id] + fd.v[incomp_idx(i, j - 1, k, bl.Xmax, bl.Ymax)]) : _DF(0.0);
+                     wcc[id] = bl.DimZ ? _DF(0.5) * (fd.w[id] + fd.w[incomp_idx(i, j, k - 1, bl.Xmax, bl.Ymax)]) : _DF(0.0);
+                 });
+             }).wait();
+
+            mp_->StepLevelSet(q, iter, dt, time, bc_sc,
+                              d_ucc_, d_vcc_, d_wcc_,
+                              fd.rho, fd.miu, fd.rho_u, fd.rho_v, fd.rho_w);
+            prm_.rho_avr = mp_->RhoAvr();
+        }
+    }
+
+    IncompParams prm = prm_;
 
     // =========================================================================
     // 1. Explicit AB2 Momentum Predictor u -> u** (ConservICLS ab2_star2)
@@ -899,6 +981,16 @@ void IncompSolver::Step(sycl::queue &q, int iter, real_t dt, real_t dt_old, real
                                   fd.u2, fd.v2, fd.w2);
          });
      }).wait();
+
+    // 1d. Multiphase surface tension (CSF / CSS) accumulated with AB2 (ConservICLS cont_surf_force)
+    if (mp_ && mp_->Enabled())
+    {
+        mp_->ComputeSurfaceTension(q, bc_sc, fd.rho_u, fd.rho_v, fd.rho_w,
+                                   fd.surfx, fd.surfy, fd.surfz);
+        mp_->AddSurfaceTensionAB2(q, dt, ab1, ab2_c,
+                                  fd.surfx, fd.surfy, fd.surfz,
+                                  fd.u2, fd.v2, fd.w2);
+    }
 
     t_ab2_ += std::chrono::duration<double>(std::chrono::high_resolution_clock::now() - t_ab0).count();
 
@@ -996,9 +1088,8 @@ void IncompSolver::Step(sycl::queue &q, int iter, real_t dt, real_t dt_old, real
     BoundaryConditionUVW(q, fd.u, fd.v, fd.w);
 
     // Rotate pressure history: p_old = p_new; p_new = p;
-    q.memcpy(fd.p_old, fd.p_new, ntot * sizeof(real_t));
-    q.memcpy(fd.p_new, fd.p, ntot * sizeof(real_t));
-    q.wait();
+    q.memcpy(fd.p_old, fd.p_new, ntot * sizeof(real_t)).wait();
+    q.memcpy(fd.p_new, fd.p, ntot * sizeof(real_t)).wait();
 
     n_steps_done_++;
 }
@@ -1026,6 +1117,25 @@ void IncompSolver::SyncToFlowData(sycl::queue &q, FlowData &d_fstate)
                                       uc, vc, wc, pc, rhoc);
          });
      }).wait();
+
+    if (mp_ && mp_->Enabled())
+    {
+        if (!mp_->SolveNS() && d_ucc_ && d_vcc_ && d_wcc_)
+        {
+            const size_t ntot = size_t(bl.Xmax) * size_t(bl.Ymax) * size_t(bl.Zmax);
+            q.memcpy(uc, d_ucc_, ntot * sizeof(real_t));
+            q.memcpy(vc, d_vcc_, ntot * sizeof(real_t));
+            q.memcpy(wc, d_wcc_, ntot * sizeof(real_t));
+            q.wait();
+        }
+        mp_->SyncToFlowData(q, d_fstate);
+    }
+}
+
+void IncompSolver::CheckMultiphaseDiagnostics(sycl::queue &q, int iter, real_t time)
+{
+    if (mp_ && mp_->Enabled())
+        mp_->CheckDiagnostics(q, iter, time, d_.p);
 }
 
 void IncompSolver::CheckDivergence(sycl::queue &q, int iter, real_t &div_max, real_t &div_tot)
@@ -1177,4 +1287,6 @@ void IncompSolver::PrintSummary() const
               << "  Total        (s) : " << total << "  (" << std::setprecision(3) << ms_step << " ms/step)\n"
               << "<--------------------------------------------------->\n"
               << std::defaultfloat;
+    if (mp_ && mp_->Enabled())
+        mp_->PrintSummary();
 }

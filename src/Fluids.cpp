@@ -129,6 +129,8 @@ Fluid::~Fluid()
 	safe_free(d_fstate.y);
 	safe_free(d_fstate.e);
 	safe_free(d_fstate.gamma);
+	safe_free(d_fstate.phi);
+	safe_free(d_fstate.chi);
 
 	// 释放主机内存
 	safe_free(h_fstate.rho);
@@ -142,6 +144,8 @@ Fluid::~Fluid()
 	safe_free(h_fstate.y);
 	safe_free(h_fstate.e);
 	safe_free(h_fstate.gamma);
+	safe_free(h_fstate.phi);
+	safe_free(h_fstate.chi);
 	safe_free(d_fstate.hi);
 	safe_free(d_fstate.Cp);
 	safe_free(d_fstate.Ri);

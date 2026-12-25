@@ -4,6 +4,7 @@
 #include <string>
 
 #include "Incomp_setup.h"
+#include "multi-phase/Multiphase_solver.h"
 #include "read_ini/setupini.h"
 
 #include <poissonx/poissonx.hpp>
@@ -25,9 +26,11 @@ public:
     void SyncToFlowData(sycl::queue &q, FlowData &d_fstate);
 
     void CheckDivergence(sycl::queue &q, int iter, real_t &div_max, real_t &div_tot);
+    void CheckMultiphaseDiagnostics(sycl::queue &q, int iter, real_t time);
     void CheckAnalyticalError(sycl::queue &q, real_t time);
     void PrintSummary() const;
 
+    bool MultiphaseEnabled() const { return mp_ && mp_->Enabled(); }
     const IncompParams &Params() const { return prm_; }
     IncompFlowData &Data() { return d_; }
 
@@ -51,6 +54,10 @@ private:
 
     // GPU reduction scratch scalars (malloc_shared)
     real_t *s_red_ = nullptr; // [4]: div_max, div_tot, vel_max/cfl, p_sum
+
+    // Cell-centered velocity buffers for level-set advection (allocated when multiphase enabled)
+    real_t *d_ucc_ = nullptr, *d_vcc_ = nullptr, *d_wcc_ = nullptr;
+    std::unique_ptr<MultiphaseSolver> mp_;
 
     // Lightweight per-axis MPI halo buffers (allocated only if USE_MPI && m_axis > 1)
 #ifdef USE_MPI

@@ -1,0 +1,94 @@
+{
+    "run": {
+        "blockSize_x": 8,
+        "blockSize_y": 8,
+        "blockSize_z": 1,
+        "DtBlockSize": 8,
+        "nStepMax": 400,
+        "nOutMax": 5,
+        "OutInterval": 400,
+        "OutBoundary": 0,
+        "OutVTI": 1,
+        "OutDAT": 0,
+        "CFLnumber": 0.35,
+        "OutTimeStamps": [
+            "2.0: {-C=X,Y,0.0;-V=u,v,phi,chi}"
+        ]
+    },
+    "mpi": {
+        "mx": 1,
+        "my": 1,
+        "mz": 1,
+        "DeviceSelect": [
+            1,
+            0,
+            0
+        ]
+    },
+    "equations": {},
+    "sources": {},
+    "mesh": {
+        "DOMAIN_Size": [
+            1.0,
+            1.0,
+            0.0
+        ],
+        "Resolution": [
+            64,
+            64,
+            0
+        ],
+        "Ghost_width": [
+            3,
+            3,
+            0
+        ],
+        "Boundarys": [
+            3,
+            3,
+            3,
+            3,
+            3,
+            3
+        ]
+    },
+    "init": {},
+    "incompressible": {
+        "init_case": "zero",
+        "adapt_dt": false,
+        "fixed_dt": 0.005,
+        "chkdiv_interval": 100
+    },
+    "multiphase": {
+        "mode": "hrls",
+        "nphase": 2,
+        "surface_tension": "NONE",
+        "init_case": "serpentine_2d",
+        "solve_ns": false,
+        "re_initialization": true,
+        "conservative_ls": true,
+        "reinit_step": 10,
+        "reinit_iter_max": 5,
+        "inflate_step": 10,
+        "serpentine_T": 2.0,
+        "rho_phase": [
+            1.0,
+            1.0
+        ],
+        "miu_phase": [
+            1.0,
+            1.0
+        ],
+        "shapes": [
+            {
+                "phase": 2,
+                "center": [
+                    0.5,
+                    0.75,
+                    0.5
+                ],
+                "radius": 0.15
+            }
+        ]
+    }
+}

@@ -162,6 +162,7 @@ void XFLUIDS::Evolution(sycl::queue &q)
 				{
 					real_t div_max = _DF(0.0), div_tot = _DF(0.0);
 					incompSolver->CheckDivergence(q, Iteration, div_max, div_tot);
+					incompSolver->CheckMultiphaseDiagnostics(q, Iteration, physicalTime);
 					if (rank == 0)
 						std::cout << "N=" << std::setw(7) << Iteration
 								  << "  t=" << std::setw(14) << std::setprecision(8) << physicalTime
@@ -174,6 +175,7 @@ void XFLUIDS::Evolution(sycl::queue &q)
 		{
 			real_t div_max = _DF(0.0), div_tot = _DF(0.0);
 			incompSolver->CheckDivergence(q, Iteration, div_max, div_tot);
+			incompSolver->CheckMultiphaseDiagnostics(q, Iteration, physicalTime);
 			incompSolver->CheckAnalyticalError(q, physicalTime);
 		}
 
@@ -703,17 +705,23 @@ void XFLUIDS::AllocateMemory(sycl::queue &q)
 		fluids[0]->h_fstate.u = static_cast<real_t *>(sycl::malloc_host(inc_bytes, q));
 		fluids[0]->h_fstate.v = static_cast<real_t *>(sycl::malloc_host(inc_bytes, q));
 		fluids[0]->h_fstate.w = static_cast<real_t *>(sycl::malloc_host(inc_bytes, q));
+		fluids[0]->h_fstate.phi = static_cast<real_t *>(sycl::malloc_host(inc_bytes, q));
+		fluids[0]->h_fstate.chi = static_cast<real_t *>(sycl::malloc_host(inc_bytes, q));
 
 		fluids[0]->d_fstate.rho = static_cast<real_t *>(sycl::malloc_device(inc_bytes, q));
 		fluids[0]->d_fstate.p = static_cast<real_t *>(sycl::malloc_device(inc_bytes, q));
 		fluids[0]->d_fstate.u = static_cast<real_t *>(sycl::malloc_device(inc_bytes, q));
 		fluids[0]->d_fstate.v = static_cast<real_t *>(sycl::malloc_device(inc_bytes, q));
 		fluids[0]->d_fstate.w = static_cast<real_t *>(sycl::malloc_device(inc_bytes, q));
+		fluids[0]->d_fstate.phi = static_cast<real_t *>(sycl::malloc_device(inc_bytes, q));
+		fluids[0]->d_fstate.chi = static_cast<real_t *>(sycl::malloc_device(inc_bytes, q));
 		q.memset(fluids[0]->d_fstate.rho, 0, inc_bytes);
 		q.memset(fluids[0]->d_fstate.p, 0, inc_bytes);
 		q.memset(fluids[0]->d_fstate.u, 0, inc_bytes);
 		q.memset(fluids[0]->d_fstate.v, 0, inc_bytes);
 		q.memset(fluids[0]->d_fstate.w, 0, inc_bytes);
+		q.memset(fluids[0]->d_fstate.phi, 0, inc_bytes);
+		q.memset(fluids[0]->d_fstate.chi, 0, inc_bytes);
 		q.wait();
 
 		incompSolver->AllocateMemory(q);
@@ -871,6 +879,8 @@ void XFLUIDS::CopyDataFromDevice(sycl::queue &q, bool error)
 		q.memcpy(fluids[0]->h_fstate.u, fluids[0]->d_fstate.u, inc_bytes);
 		q.memcpy(fluids[0]->h_fstate.v, fluids[0]->d_fstate.v, inc_bytes);
 		q.memcpy(fluids[0]->h_fstate.w, fluids[0]->d_fstate.w, inc_bytes);
+		q.memcpy(fluids[0]->h_fstate.phi, fluids[0]->d_fstate.phi, inc_bytes);
+		q.memcpy(fluids[0]->h_fstate.chi, fluids[0]->d_fstate.chi, inc_bytes);
 		q.wait();
 		return;
 	}

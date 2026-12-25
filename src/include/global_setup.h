@@ -232,6 +232,8 @@ typedef struct
 {
 	// primitive variables
 	real_t *rho, *p, *u, *v, *w, *e, *y, *hi, *gamma, *T, *H, *Cp, *Ri;
+	// incompressible multiphase fields (level-set distance & phase indicator)
+	real_t *phi, *chi;
 	// sound speed at cell surfaces for Eigen System and Flux Reconstruction
 	real_t *c, *_cx, *_cy, *_cz;
 	// for GetTheta

@@ -1,0 +1,98 @@
+{
+    "run": {
+        "blockSize_x": 4,
+        "blockSize_y": 4,
+        "blockSize_z": 4,
+        "DtBlockSize": 8,
+        "nStepMax": 100,
+        "nOutMax": 5,
+        "OutInterval": 100,
+        "OutBoundary": 0,
+        "OutVTI": 1,
+        "OutDAT": 0,
+        "CFLnumber": 0.25,
+        "OutTimeStamps": [
+            "1.0: {-C=X,Y,0.5;-V=u,v,w,p,rho,phi,chi}"
+        ]
+    },
+    "mpi": {
+        "mx": 1,
+        "my": 1,
+        "mz": 1,
+        "DeviceSelect": [
+            1,
+            0,
+            0
+        ]
+    },
+    "equations": {},
+    "sources": {},
+    "mesh": {
+        "DOMAIN_Size": [
+            1.0,
+            1.0,
+            1.0
+        ],
+        "Resolution": [
+            32,
+            32,
+            32
+        ],
+        "Ghost_width": [
+            3,
+            3,
+            3
+        ],
+        "Boundarys": [
+            3,
+            3,
+            3,
+            3,
+            3,
+            3
+        ]
+    },
+    "init": {},
+    "incompressible": {
+        "init_case": "zero",
+        "conv_scheme": "CNTR2",
+        "Re": 100.0,
+        "adapt_dt": true,
+        "dt_max": 0.0005,
+        "n_piter": 1,
+        "chkdiv_interval": 50
+    },
+    "multiphase": {
+        "mode": "icls",
+        "nphase": 2,
+        "surface_tension": "CSF",
+        "init_case": "droplet",
+        "solve_ns": true,
+        "re_initialization": true,
+        "conservative_ls": true,
+        "reinit_step": 10,
+        "reinit_iter_max": 5,
+        "inflate_step": 10,
+        "We": 1.0,
+        "rho_phase": [
+            1.0,
+            1.0
+        ],
+        "miu_phase": [
+            1.0,
+            1.0
+        ],
+        "shapes": [
+            {
+                "phase": 2,
+                "center": [
+                    0.5,
+                    0.5,
+                    0.5
+                ],
+                "radius": 0.25
+            }
+        ],
+        "check_laplace": true
+    }
+}
