@@ -31,6 +31,9 @@ XFLUIDS::XFLUIDS(Setup &setup) : Ss(setup), dt(_DF(0.0)), Iteration(0), rank(0),
 		// if (1 < NumFluid)
 		// 	fluids[n]->initialize(n);
 	}
+#ifdef USE_INCOMPRESSIBLE
+	incompSolver = std::make_unique<IncompSolver>(Ss);
+#endif
 
 	if (OutBoundary)
 	{
@@ -98,12 +101,92 @@ XFLUIDS::XFLUIDS(Setup &setup) : Ss(setup), dt(_DF(0.0)), Iteration(0), rank(0),
 
 XFLUIDS::~XFLUIDS()
 {
+#ifdef USE_INCOMPRESSIBLE
+	incompSolver.reset();
+#endif
 	for (size_t n = 0; n < NumFluid; n++)
 		fluids[n]->~Fluid();
 }
 
 void XFLUIDS::Evolution(sycl::queue &q)
 {
+#ifdef USE_INCOMPRESSIBLE
+	{
+		int OutNum = 1, TimeLoop = 0;
+		bool TimeLoopOut = false;
+		real_t dt_old = _DF(0.0);
+		const int chk_int = std::max(1, incompSolver->Params().chkdiv_interval);
+
+		// Optional initial field output
+		if (nOutput > 0 && !Ss.OutTimeStamps.empty())
+		{
+			incompSolver->SyncToFlowData(q, fluids[0]->d_fstate);
+			Output(q, Ss.OutTimeStamps[0].Reinitialize(physicalTime, "0"));
+		}
+
+		// Ensure at least one target timestamp if JSON omitted OutTimeStamps
+		if (Ss.OutTimeStamps.empty())
+		{
+			OutFmt fallback_out(EndTime > _DF(0.0) ? EndTime : _DF(1.0e30));
+			fallback_out.Initialize(Ss.BlSz, Ss.species_name, fluids[0]->h_fstate);
+			Ss.OutTimeStamps.push_back(fallback_out);
+		}
+
+		while (TimeLoop < int(Ss.OutTimeStamps.size()) && Iteration < Ss.nStepmax)
+		{
+			real_t target_t = (physicalTime < Ss.OutTimeStamps[TimeLoop].time)
+								  ? Ss.OutTimeStamps[TimeLoop].time
+								  : Ss.OutTimeStamps[TimeLoop++].time;
+			OutAtThis = Ss.OutTimeStamps[std::max(0, TimeLoop - 1)];
+
+			while (physicalTime < target_t - _DF(1.0e-12) && Iteration < Ss.nStepmax)
+			{
+				if (Iteration > 0 && (((Iteration % OutInterval == 0) || TimeLoopOut) && OutNum <= int(nOutput)))
+				{
+					OutNum++;
+					TimeLoopOut = false;
+					incompSolver->SyncToFlowData(q, fluids[0]->d_fstate);
+					Output(q, OutAtThis.Reinitialize(physicalTime, std::to_string(Iteration)));
+				}
+
+				Iteration++;
+				dt_old = dt;
+				dt = incompSolver->ComputeTimeStep(q, Iteration, dt_old);
+				if (physicalTime + dt > target_t)
+					dt = target_t - physicalTime;
+				physicalTime += dt;
+
+				incompSolver->Step(q, Iteration, dt, dt_old, physicalTime);
+
+				if (Iteration == 1 || (Iteration % chk_int == 0))
+				{
+					real_t div_max = _DF(0.0), div_tot = _DF(0.0);
+					incompSolver->CheckDivergence(q, Iteration, div_max, div_tot);
+					if (rank == 0)
+						std::cout << "N=" << std::setw(7) << Iteration
+								  << "  t=" << std::setw(14) << std::setprecision(8) << physicalTime
+								  << "  dt=" << std::setw(12) << dt << std::endl;
+				}
+			}
+			TimeLoopOut = true;
+		}
+
+		{
+			real_t div_max = _DF(0.0), div_tot = _DF(0.0);
+			incompSolver->CheckDivergence(q, Iteration, div_max, div_tot);
+			incompSolver->CheckAnalyticalError(q, physicalTime);
+		}
+
+		if (nOutput > 0)
+		{
+			incompSolver->SyncToFlowData(q, fluids[0]->d_fstate);
+			Output(q, Ss.OutTimeStamps.back().Reinitialize(physicalTime, std::to_string(Iteration)));
+		}
+		incompSolver->PrintSummary();
+		incompSolver.reset();
+		return;
+	}
+#endif
 	int OutNum = 1, TimeLoop = 0, error_out = 0, RcalOut = 0;
 	bool TimeLoopOut = false, Stepstop = false, timer_create = true;
 	// timer beginning point definition
@@ -560,12 +643,25 @@ void XFLUIDS::UpdateU(sycl::queue &q, int flag)
 
 void XFLUIDS::BoundaryCondition(sycl::queue &q, int flag)
 {
+#ifdef USE_INCOMPRESSIBLE
+	(void)q;
+	(void)flag;
+	return;
+#endif
 	for (int n = 0; n < NumFluid; n++)
 		fluids[n]->BoundaryCondition(q, Ss.Boundarys, flag);
 }
 
 bool XFLUIDS::UpdateStates(sycl::queue &q, int flag, const real_t Time, const int Step, std::string RkStep)
 {
+#ifdef USE_INCOMPRESSIBLE
+	(void)q;
+	(void)flag;
+	(void)Time;
+	(void)Step;
+	(void)RkStep;
+	return false;
+#endif
 	bool error_t = false;
 
 	// for (int n = 0; n < NumFluid; n++)
@@ -596,6 +692,41 @@ bool XFLUIDS::UpdateStates(sycl::queue &q, int flag, const real_t Time, const in
 
 void XFLUIDS::AllocateMemory(sycl::queue &q)
 {
+#ifdef USE_INCOMPRESSIBLE
+	{
+		const int inc_bytes = Ss.bytes;
+		if (0 == rank)
+			std::cout << "<---------------------------------------------------> \n";
+		// Allocate only the lightweight cell-centered primitive buffers needed by XFluids VTI/PLT output
+		fluids[0]->h_fstate.rho = static_cast<real_t *>(sycl::malloc_host(inc_bytes, q));
+		fluids[0]->h_fstate.p = static_cast<real_t *>(sycl::malloc_host(inc_bytes, q));
+		fluids[0]->h_fstate.u = static_cast<real_t *>(sycl::malloc_host(inc_bytes, q));
+		fluids[0]->h_fstate.v = static_cast<real_t *>(sycl::malloc_host(inc_bytes, q));
+		fluids[0]->h_fstate.w = static_cast<real_t *>(sycl::malloc_host(inc_bytes, q));
+
+		fluids[0]->d_fstate.rho = static_cast<real_t *>(sycl::malloc_device(inc_bytes, q));
+		fluids[0]->d_fstate.p = static_cast<real_t *>(sycl::malloc_device(inc_bytes, q));
+		fluids[0]->d_fstate.u = static_cast<real_t *>(sycl::malloc_device(inc_bytes, q));
+		fluids[0]->d_fstate.v = static_cast<real_t *>(sycl::malloc_device(inc_bytes, q));
+		fluids[0]->d_fstate.w = static_cast<real_t *>(sycl::malloc_device(inc_bytes, q));
+		q.memset(fluids[0]->d_fstate.rho, 0, inc_bytes);
+		q.memset(fluids[0]->d_fstate.p, 0, inc_bytes);
+		q.memset(fluids[0]->d_fstate.u, 0, inc_bytes);
+		q.memset(fluids[0]->d_fstate.v, 0, inc_bytes);
+		q.memset(fluids[0]->d_fstate.w, 0, inc_bytes);
+		q.wait();
+
+		incompSolver->AllocateMemory(q);
+		if (0 == rank)
+			std::cout << "<---------------------------------------------------> \n";
+
+		for (size_t nn = 0; nn < Ss.OutTimeStamps.size(); nn++)
+			Ss.OutTimeStamps[nn].Initialize(Ss.BlSz, Ss.species_name, fluids[0]->h_fstate);
+		if (!Ss.OutTimeStamps.empty())
+			OutAtThis = Ss.OutTimeStamps[0];
+		return;
+	}
+#endif
 	d_BCs = static_cast<BConditions *>(malloc_device(6 * sizeof(BConditions), q));
 	q.memcpy(d_BCs, Ss.Boundarys, 6 * sizeof(BConditions));
 
@@ -615,6 +746,12 @@ void XFLUIDS::AllocateMemory(sycl::queue &q)
 
 void XFLUIDS::InitialCondition(sycl::queue &q)
 {
+#ifdef USE_INCOMPRESSIBLE
+	incompSolver->InitialCondition(q);
+	incompSolver->SyncToFlowData(q, fluids[0]->d_fstate);
+	ReadCheckingPoint = false;
+	return;
+#endif
 	for (int n = 0; n < NumFluid; n++)
 		fluids[n]->InitialU(q);
 
@@ -725,6 +862,19 @@ bool XFLUIDS::Read_Ubak(sycl::queue &q, const int rank, int *Step, real_t *Time,
 
 void XFLUIDS::CopyDataFromDevice(sycl::queue &q, bool error)
 {
+#ifdef USE_INCOMPRESSIBLE
+	{
+		(void)error;
+		int inc_bytes = Ss.bytes;
+		q.memcpy(fluids[0]->h_fstate.rho, fluids[0]->d_fstate.rho, inc_bytes);
+		q.memcpy(fluids[0]->h_fstate.p, fluids[0]->d_fstate.p, inc_bytes);
+		q.memcpy(fluids[0]->h_fstate.u, fluids[0]->d_fstate.u, inc_bytes);
+		q.memcpy(fluids[0]->h_fstate.v, fluids[0]->d_fstate.v, inc_bytes);
+		q.memcpy(fluids[0]->h_fstate.w, fluids[0]->d_fstate.w, inc_bytes);
+		q.wait();
+		return;
+	}
+#endif
 	// copy mem from device to host
 	int bytes = Ss.bytes, cellbytes = Ss.cellbytes;
 	for (int n = 0; n < NumFluid; n++)

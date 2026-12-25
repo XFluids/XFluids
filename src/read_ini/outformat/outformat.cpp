@@ -55,8 +55,8 @@ void OutFmt::Initialize_P(std::vector<std::string> sp, FlowData &data,
 void OutFmt::Initialize_V(Block &Bl, std::vector<std::string> sp, FlowData &h_data,
 						  std::vector<std::string> v, bool error, const int NUM, const int ID)
 {
-	// if (!std::empty(v))
-	_V = v;
+	if (!std::empty(v))
+		_V = v;
 
 	bool add_var = std::empty(_V); // add all vars if _V is empty
 	// if (!std::empty(_V))
@@ -69,34 +69,34 @@ void OutFmt::Initialize_V(Block &Bl, std::vector<std::string> sp, FlowData &h_da
 			{
 				if (add_var || 0 == _V[ii].compare("axis"))
 					out_vars.push_back(OutVar("axis_x", 0));
-				if (add_var || 0 == _V[ii].compare("u"))
+				if ((add_var || 0 == _V[ii].compare("u")) && h_data.u)
 					out_vars.push_back(OutVar("velocity_u", h_data.u));
 			}
 			if (Bl.DimY)
 			{
 				if (add_var || 0 == _V[ii].compare("axis"))
 					out_vars.push_back(OutVar("axis_y", 1));
-				if (add_var || 0 == _V[ii].compare("v"))
+				if ((add_var || 0 == _V[ii].compare("v")) && h_data.v)
 					out_vars.push_back(OutVar("velocity_v", h_data.v));
 			}
 			if (Bl.DimZ)
 			{
 				if (add_var || 0 == _V[ii].compare("axis"))
 					out_vars.push_back(OutVar("axis_z", 2));
-				if (add_var || 0 == _V[ii].compare("w"))
+				if ((add_var || 0 == _V[ii].compare("w")) && h_data.w)
 					out_vars.push_back(OutVar("velocity_w", h_data.w));
 			}
-			if (add_var || 0 == _V[ii].compare("rho"))
+			if ((add_var || 0 == _V[ii].compare("rho")) && h_data.rho)
 				out_vars.push_back(OutVar("rho", h_data.rho));
-			if (add_var || (0 == _V[ii].compare("p")) || (0 == _V[ii].compare("P")))
+			if ((add_var || (0 == _V[ii].compare("p")) || (0 == _V[ii].compare("P"))) && h_data.p)
 				out_vars.push_back(OutVar("p", h_data.p));
-			if (add_var || 0 == _V[ii].compare("T"))
+			if ((add_var || 0 == _V[ii].compare("T")) && h_data.T)
 				out_vars.push_back(OutVar("T", h_data.T));
-			if (add_var || 0 == _V[ii].compare("e"))
+			if ((add_var || 0 == _V[ii].compare("e")) && h_data.e)
 				out_vars.push_back(OutVar("e", h_data.e));
-			if (add_var || 0 == _V[ii].compare("c"))
+			if ((add_var || 0 == _V[ii].compare("c")) && h_data.c)
 				out_vars.push_back(OutVar("c", h_data.c));
-			if (add_var || 0 == _V[ii].compare("Gamma"))
+			if ((add_var || 0 == _V[ii].compare("Gamma")) && h_data.gamma)
 				out_vars.push_back(OutVar("g", h_data.gamma));
 			if ((add_var || 0 == _V[ii].compare("vorticity")) && Visc)
 			{

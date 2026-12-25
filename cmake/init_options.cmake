@@ -101,6 +101,12 @@ IF(USE_MPI)
   include(init_mpi)
   add_subdirectory(external/mpiUtils)
 ENDIF() # sources
+
+## libPoissonX for incompressible solver
+IF(INCOMPRESSIBLE)
+  add_compile_options(-DUSE_INCOMPRESSIBLE)
+  include(init_poissonx)
+ENDIF()
 ## timer libs
 add_subdirectory(external/timer)
 ## strsplit libs

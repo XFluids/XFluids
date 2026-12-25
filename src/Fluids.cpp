@@ -102,72 +102,92 @@ Fluid::Fluid(Setup &setup) : Fs(setup), q(setup.q), rank(0), nranks(1), SBIOutIt
 
 Fluid::~Fluid()
 {
+	auto safe_free = [&](real_t *&ptr) {
+		if (ptr)
+		{
+			sycl::free(ptr, q);
+			ptr = nullptr;
+		}
+	};
+
 	// 设备内存
-	sycl::free(d_U, q);
-	sycl::free(d_U1, q);
-	sycl::free(d_LU, q);
-	sycl::free(Ubak, q);
-	sycl::free(d_eigen_local_x, q);
-	sycl::free(d_eigen_local_y, q);
-	sycl::free(d_eigen_local_z, q);
-	sycl::free(d_fstate.rho, q);
-	sycl::free(d_fstate.p, q);
-	sycl::free(d_fstate.c, q);
-	sycl::free(d_fstate.H, q);
-	sycl::free(d_fstate.u, q);
-	sycl::free(d_fstate.v, q);
-	sycl::free(d_fstate.w, q);
-	sycl::free(d_fstate.T, q);
-	sycl::free(d_fstate.y, q);
-	sycl::free(d_fstate.e, q);
-	sycl::free(d_fstate.gamma, q);
+	safe_free(d_U);
+	safe_free(d_U1);
+	safe_free(d_LU);
+	safe_free(Ubak);
+	safe_free(d_eigen_local_x);
+	safe_free(d_eigen_local_y);
+	safe_free(d_eigen_local_z);
+	safe_free(d_fstate.rho);
+	safe_free(d_fstate.p);
+	safe_free(d_fstate.c);
+	safe_free(d_fstate.H);
+	safe_free(d_fstate.u);
+	safe_free(d_fstate.v);
+	safe_free(d_fstate.w);
+	safe_free(d_fstate.T);
+	safe_free(d_fstate.y);
+	safe_free(d_fstate.e);
+	safe_free(d_fstate.gamma);
 
 	// 释放主机内存
-	sycl::free(h_fstate.rho, q);
-	sycl::free(h_fstate.p, q);
-	sycl::free(h_fstate.c, q);
-	sycl::free(h_fstate.H, q);
-	sycl::free(h_fstate.u, q);
-	sycl::free(h_fstate.v, q);
-	sycl::free(h_fstate.w, q);
-	sycl::free(h_fstate.T, q);
-	sycl::free(h_fstate.y, q);
-	sycl::free(h_fstate.e, q);
-	sycl::free(h_fstate.gamma, q);
-	sycl::free(d_fstate.hi, q);
-	sycl::free(d_fstate.Cp, q);
-	sycl::free(d_fstate.Ri, q);
+	safe_free(h_fstate.rho);
+	safe_free(h_fstate.p);
+	safe_free(h_fstate.c);
+	safe_free(h_fstate.H);
+	safe_free(h_fstate.u);
+	safe_free(h_fstate.v);
+	safe_free(h_fstate.w);
+	safe_free(h_fstate.T);
+	safe_free(h_fstate.y);
+	safe_free(h_fstate.e);
+	safe_free(h_fstate.gamma);
+	safe_free(d_fstate.hi);
+	safe_free(d_fstate.Cp);
+	safe_free(d_fstate.Ri);
 
 	if (Visc)
 	{ // free viscous Vars
-		sycl::free(d_fstate.viscosity_aver, q);
-		sycl::free(d_fstate.vx, q), sycl::free(h_fstate.vx, q);
+		safe_free(d_fstate.viscosity_aver);
+		safe_free(d_fstate.vx);
+		safe_free(h_fstate.vx);
 		for (size_t i = 0; i < 3; i++)
-			sycl::free(d_fstate.vxs[i], q), sycl::free(h_fstate.vxs[i], q);
+		{
+			safe_free(d_fstate.vxs[i]);
+			safe_free(h_fstate.vxs[i]);
+		}
 		for (size_t i = 0; i < 9; i++)
-			sycl::free(d_fstate.Vde[i], q);
+			safe_free(d_fstate.Vde[i]);
 
 		if (Visc_Heat)
-			sycl::free(d_fstate.thermal_conduct_aver, q);
+			safe_free(d_fstate.thermal_conduct_aver);
 		if (Visc_Diffu)
 		{
-			sycl::free(yi_min, q), sycl::free(yi_max, q);
-			sycl::free(Dim_min, q), sycl::free(Dim_max, q);
-			sycl::free(d_fstate.Dkm_aver, q);
+			safe_free(yi_min);
+			safe_free(yi_max);
+			safe_free(Dim_min);
+			safe_free(Dim_max);
+			safe_free(d_fstate.Dkm_aver);
 		}
 	}
 
-	sycl::free(uvw_c_max, q);
-	sycl::free(d_FluxF, q), sycl::free(d_FluxG, q), sycl::free(d_FluxH, q);
-	sycl::free(d_wallFluxF, q), sycl::free(d_wallFluxG, q), sycl::free(d_wallFluxH, q);
+	safe_free(uvw_c_max);
+	safe_free(d_FluxF);
+	safe_free(d_FluxG);
+	safe_free(d_FluxH);
+	safe_free(d_wallFluxF);
+	safe_free(d_wallFluxG);
+	safe_free(d_wallFluxH);
 
 	if (OutOverTime)
 	{
-		sycl::free(d_fstate.thetaXe, q);
-		sycl::free(d_fstate.thetaN2, q);
-		sycl::free(d_fstate.thetaXN, q);
-		sycl::free(theta, q), sycl::free(sigma, q);
-		sycl::free(pVar_max, q), sycl::free(interface_point, q);
+		safe_free(d_fstate.thetaXe);
+		safe_free(d_fstate.thetaN2);
+		safe_free(d_fstate.thetaXN);
+		safe_free(theta);
+		safe_free(sigma);
+		safe_free(pVar_max);
+		safe_free(interface_point);
 	}
 #if ESTIM_OUT
 	sycl::free(h_U, q), sycl::free(h_U1, q), sycl::free(h_LU, q);

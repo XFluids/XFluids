@@ -1,0 +1,69 @@
+{
+    "run": {
+        "blockSize_x": 8,
+        "blockSize_y": 8,
+        "blockSize_z": 1,
+        "DtBlockSize": 8,
+        "nStepMax": 10000,
+        "nOutMax": 10,
+        "OutInterval": 10000,
+        "OutBoundary": 0,
+        "OutVTI": 1,
+        "OutDAT": 0,
+        "CFLnumber": 0.35,
+        "OutTimeStamps": [
+            "0.5: {-C=X,Y,0.0;-V=u,v,p,rho}"
+        ]
+    },
+    "mpi": {
+        "mx": 1,
+        "my": 1,
+        "mz": 1,
+        "DeviceSelect": [
+            1,
+            0,
+            0
+        ]
+    },
+    "equations": {},
+    "sources": {},
+    "mesh": {
+        "DOMAIN_Size": [
+            6.283185307179586,
+            6.283185307179586,
+            0.0
+        ],
+        "Resolution": [
+            64,
+            64,
+            0
+        ],
+        "Ghost_width": [
+            1,
+            1,
+            0
+        ],
+        "Boundarys": [
+            3,
+            3,
+            3,
+            3,
+            3,
+            3
+        ]
+    },
+    "init": {},
+    "incompressible": {
+        "init_case": "tgv2d",
+        "conv_scheme": "CNTR2",
+        "Re": 100.0,
+        "rho0": 1.0,
+        "rho1": 1.0,
+        "miu1": 1.0,
+        "adapt_dt": false,
+        "fixed_dt": 0.002,
+        "n_piter": 1,
+        "chkdiv_interval": 100,
+        "check_analytical": true
+    }
+}

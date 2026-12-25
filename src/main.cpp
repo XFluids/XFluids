@@ -33,20 +33,22 @@ int main(int argc, char *argv[])
 	MPI_Init(&argc, &argv);
 #endif // USE_MPI
 
-	// // Setup Initialize
-	Setup setup(argc, argv);
-	// // Solver Construction
-	XFLUIDS solver(setup);
-	// // AllocateMemory
-	solver.AllocateMemory(setup.q);
-	// // Initialize original states
-	solver.InitialCondition(setup.q);
-	// // Boundary conditions
-	solver.BoundaryCondition(setup.q);
-	// // Update states by U
-	solver.UpdateStates(setup.q);
-	// // Time marching by SYCL device
-	solver.Evolution(setup.q);
+	{
+		// // Setup Initialize
+		Setup setup(argc, argv);
+		// // Solver Construction
+		XFLUIDS solver(setup);
+		// // AllocateMemory
+		solver.AllocateMemory(setup.q);
+		// // Initialize original states
+		solver.InitialCondition(setup.q);
+		// // Boundary conditions
+		solver.BoundaryCondition(setup.q);
+		// // Update states by U
+		solver.UpdateStates(setup.q);
+		// // Time marching by SYCL device
+		solver.Evolution(setup.q);
+	}
 
 #ifdef USE_MPI
 	MPI_Finalize();

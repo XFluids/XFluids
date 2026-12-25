@@ -24,6 +24,9 @@ add_subdirectory(solver_UpdateStates)
   add_subdirectory(solver_GetDt)
   add_subdirectory(solver_Reaction)
   add_subdirectory(solver_Reconstruction)
+  IF(INCOMPRESSIBLE)
+    add_subdirectory(incompressible)
+  ENDIF()
 
   target_link_libraries(${INIT_SAMPLE}
     PUBLIC
@@ -32,6 +35,13 @@ add_subdirectory(solver_UpdateStates)
     solver_BCs
     solver_Update
   )
+
+  IF(INCOMPRESSIBLE)
+    target_link_libraries(${INIT_SAMPLE}
+      PUBLIC
+      solver_Incomp
+    )
+  ENDIF()
 
   IF(USE_MPI)
     target_link_libraries(${INIT_SAMPLE}

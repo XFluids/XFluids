@@ -3,13 +3,17 @@ PROJECT(XFLUIDS LANGUAGES CXX)
 
 # // == Compile system =====================================
 # ####  1. oneAPI: Intel oneAPI compiling system  2. ACPP: OpenSYCL syclcc compiling system
-set(SYCL_COMPILE_SYSTEM "ACPP") # # oneAPI or OpenSYCL compile system,
-set(SelectDv "generic") # which platform: generic(for sscp), host(for cpu), cuda(for llvm-cuda), cuda-nvcxx(for nvhpc), hip(for amd)
-set(ARCH "1100") # host: no ARCH needed; # cuda/cuda-nvcxx: 75 86;# hip: 906, 1030
+set(SYCL_COMPILE_SYSTEM "ACPP" CACHE STRING "SYCL compile system: ACPP or oneAPI") # # oneAPI or OpenSYCL compile system,
+set(SelectDv "generic" CACHE STRING "Target platform: generic, host, cuda, cuda-nvcxx, hip") # which platform: generic(for sscp), host(for cpu), cuda(for llvm-cuda), cuda-nvcxx(for nvhpc), hip(for amd)
+set(ARCH "1100" CACHE STRING "Target GPU architecture") # host: no ARCH needed; # cuda/cuda-nvcxx: 75 86;# hip: 906, 1030
 
 # // == MPI settings =======================================
 option(USE_MPI "if enable mpi" OFF)
 option(AWARE_MPI "if enable aware-mpi" OFF) # only be valid while EXPLICIT_ALLOC is set "ON"
+
+# // == Incompressible solver (ConservICLS + libPoissonX) ==
+option(INCOMPRESSIBLE "if enable incompressible solver using libPoissonX" OFF)
+set(POISSONX_ROOT "/data2/libPoissonX" CACHE PATH "Path to libPoissonX root (or external/libPoissonX)")
 
 # // == RUN settings =======================================
 option(ASYNC_SUBMIT "if use asynchronous submmission" OFF)
@@ -40,8 +44,8 @@ option(VENDOR_SUBMIT "if use CUDA or HIP original parallel submmision" OFF)
 # # Reaction/H2O_18_reaction	# # Reaction/H2O_19_reaction	# # Reaction/H2O_23_reaction
 # # Reaction/H2O-N2_8_reaction	# # Reaction/H2O-N2_19_reaction	# # Reaction/H2O-N2_21_reaction
 # # Reaction/RSBI-18REA			# # Reaction/RSBI-19REA			# # modified for RSBI samples
-set(INIT_SAMPLE "2d-euler-vortex") # set INIT_SAMPLE for Initializing settings
-set(MIXTURE_MODEL "NO-COP") # location of species_list.dat read in project listed under ./runtime.dat/ folder
+set(INIT_SAMPLE "2d-euler-vortex" CACHE STRING "Sample case to build") # set INIT_SAMPLE for Initializing settings
+set(MIXTURE_MODEL "NO-COP" CACHE STRING "Mixture model directory under ./runtime.dat/") # location of species_list.dat read in project listed under ./runtime.dat/ folder
 
 # # // // == Convention Term ================================
 option(USE_DOUBLE "if double" ON)

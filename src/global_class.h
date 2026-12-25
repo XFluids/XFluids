@@ -1,9 +1,13 @@
 #pragma once
 
 // program headers
+#include <memory>
 #include "diskinfo.hpp"
 #include "read_ini/setupini.h"
 #include "include/global_setup.h"
+#ifdef USE_INCOMPRESSIBLE
+#include "incompressible/single-phase/Incomp_solver.h"
+#endif
 
 //-------------------------------------------------------------------------------------------------
 //								Pre-claimer
@@ -22,15 +26,18 @@ public:
     float MPI_trans_time, MPI_BCs_time;
     int error_patched_times, rank, nranks, SBIOutIter;
 
-    real_t *d_U, *d_U1, *d_LU, *h_U, *h_U1, *h_LU, *Ubak;
-    real_t *d_FluxF, *d_FluxG, *d_FluxH, *d_wallFluxF, *d_wallFluxG, *d_wallFluxH;
+    real_t *d_U = nullptr, *d_U1 = nullptr, *d_LU = nullptr;
+    real_t *h_U = nullptr, *h_U1 = nullptr, *h_LU = nullptr, *Ubak = nullptr;
+    real_t *d_FluxF = nullptr, *d_FluxG = nullptr, *d_FluxH = nullptr;
+    real_t *d_wallFluxF = nullptr, *d_wallFluxG = nullptr, *d_wallFluxH = nullptr;
 
-    real_t *yi_min, *yi_max, *Dim_min, *Dim_max;
-    real_t *eigen_block_x, *eigen_block_y, *eigen_block_z;
-    real_t *uvw_c_max, *theta, *sigma, *pVar_max, *interface_point;
-    real_t *d_eigen_local_x, *d_eigen_local_y, *d_eigen_local_z, *d_eigen_l, *d_eigen_r;
+    real_t *yi_min = nullptr, *yi_max = nullptr, *Dim_min = nullptr, *Dim_max = nullptr;
+    real_t *eigen_block_x = nullptr, *eigen_block_y = nullptr, *eigen_block_z = nullptr;
+    real_t *uvw_c_max = nullptr, *theta = nullptr, *sigma = nullptr, *pVar_max = nullptr, *interface_point = nullptr;
+    real_t *d_eigen_local_x = nullptr, *d_eigen_local_y = nullptr, *d_eigen_local_z = nullptr;
+    real_t *d_eigen_l = nullptr, *d_eigen_r = nullptr;
 
-    FlowData d_fstate, h_fstate;
+    FlowData d_fstate{}, h_fstate{};
 
     std::string Fluid_name; // name of the fluid
     MaterialProperty material_property;
@@ -69,8 +76,11 @@ public:
     float runtime_computelu, runtime_updateu, runtime_estimatenan, runtime_rea;
 
     OutFmt OutAtThis;
-    BConditions *d_BCs; // boundary condition indicators
+    BConditions *d_BCs = nullptr; // boundary condition indicators
     std::vector<Fluid *> fluids{NumFluid};
+#ifdef USE_INCOMPRESSIBLE
+    std::unique_ptr<IncompSolver> incompSolver;
+#endif
     /**
      * @brief LU_rt
      * runtime_eigenxyz, runtime_eigenmpi
